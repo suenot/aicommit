@@ -10,6 +10,7 @@ All notable changes to aicommit are documented here. The format follows [Keep a 
 - `--by-feature` asks the model which staged files belong to the same change and makes one commit per group, each with its own message. Files matched by `.aicommitignore` are not shown to the model; they go together into the last commit with a plain message.
 - Version sync for more ecosystems: `--version-python` (pyproject.toml, setup.cfg, setup.py), `--version-gradle` (gradle.properties or build.gradle), `--version-maven` (the project's own version in pom.xml, or its `${revision}` property) and `--version-helm` (version and appVersion in Chart.yaml). `--version-npm` also updates package-lock.json.
 - commitlint support: when the repository has a commitlint config (package.json, `.commitlintrc*` or `commitlint.config.*`), its types, scopes, length, case and full-stop rules go into the prompt, so the message passes the project's `commit-msg` check. `header-max-length` also cuts a longer subject, like `--max-length`.
+- `aicommit --init` sets up a repository in one step and asks only about what is missing: a provider, a `.gitignore`, the `prepare-commit-msg` hook, and message options (language, gitmoji, subject length) saved as `AICOMMIT_*` keys in `.env`. It offers to add `.env` to `.gitignore` when git does not ignore it.
 
 ### Fixed
 

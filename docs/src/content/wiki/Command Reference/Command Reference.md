@@ -320,6 +320,27 @@ E --> G[Failure Handler]
 
 ## Configuration Utilities
 
+### Init
+
+Sets up aicommit for the current repository. Every step is skipped when it is already done, so running it again is safe.
+
+**Syntax**:
+```bash
+aicommit --init
+```
+
+**Steps**:
+1. **Provider**: if `~/.aicommit.json` has no provider, runs the same wizard as `--add-provider`. Otherwise it shows the active provider. A config file that does not parse stops the command; it is never replaced.
+2. **.gitignore**: if the repository root has none, offers to create one from `~/.default_gitignore`.
+3. **Hook**: if the `prepare-commit-msg` hook is not installed, offers to install it (same as `--hook=install`).
+4. **Message options**: optionally asks for the language, gitmoji and the maximum subject length, and saves them as `AICOMMIT_LOCALE`, `AICOMMIT_GITMOJI` and `AICOMMIT_MAX_LENGTH` in the repository's `.env`. Other lines of `.env` are kept. If `.env` is not ignored by git, offers to add it to `.gitignore`.
+5. **commitlint**: reports a commitlint config if there is one; its rules are used without setup.
+
+**Return Values**:
+- Success: exits with code 0.
+- Failure: exits with code 1 outside a git repository or without an interactive terminal.
+
+
 ### Add Provider
 
 Interactively adds a new provider configuration to the system.

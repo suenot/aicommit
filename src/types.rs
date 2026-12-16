@@ -311,6 +311,10 @@ pub struct Cli {
     /// Manage Git hooks (install/uninstall prepare-commit-msg hook)
     #[arg(long = "hook")]
     pub hook: Option<String>,
+
+    /// Set up aicommit for this repository: provider, .gitignore, hook and message options
+    #[arg(long = "init")]
+    pub init: bool,
 }
 
 // From: 006_struct_OpenRouterConfig.rs

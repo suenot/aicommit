@@ -25,6 +25,7 @@ mod clipboard;
 mod last_message;
 mod split;
 mod commitlint;
+mod init;
 
 // Use declarations from our modules
 use types::*;
@@ -165,8 +166,8 @@ async fn main() -> Result<(), String> {
 
     info!("Starting aicommit version {}", get_version());
 
-    // Check .gitignore at startup (--last only reads, so it changes nothing)
-    if !cli.no_gitignore_check && !cli.last {
+    // Check .gitignore at startup; --last only reads, and --init asks before it creates one.
+    if !cli.no_gitignore_check && !cli.last && !cli.init {
         Config::check_gitignore()?;
     }
 
@@ -179,6 +180,7 @@ async fn main() -> Result<(), String> {
             println!("\nUsage:");
             println!("  aicommit [OPTIONS]");
             println!("\nOptions:");
+            println!("  --init               Set up aicommit for this repository: provider, .gitignore, hook, message options");
             println!("  --add-provider       Add a new provider (interactive mode)");
             println!("  --add                Automatically stage all changes before commit");
             println!("  --add-openrouter     Add OpenRouter provider non-interactively");
@@ -355,6 +357,7 @@ async fn main() -> Result<(), String> {
             // GitHub Action mode - non-interactive
             run_github_action_mode(&cli).await
         }
+        _ if cli.init => init::run().await,
         _ if cli.hook.is_some() => {
             // Hook management
             let hook_cmd = cli.hook.as_ref().unwrap();

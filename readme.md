@@ -37,7 +37,7 @@ A CLI tool that generates concise and descriptive git commit messages using LLMs
 - ✅ Reasoning models (OpenAI o-series, GPT-5, DeepSeek R1, QwQ)
 - ✅ Proxy and timeout settings, environment variables and a per-project `.env`
 - ✅ Smart retry mechanism for API failures
-- ✅ Easy configuration management
+- ✅ Easy configuration management, and `aicommit --init` to set up a repository in one step
 - ✅ VS Code extension available
 
 ## Simple Free Mode
@@ -143,10 +143,11 @@ Each [GitHub release](https://github.com/suenot/aicommit/releases) also has preb
 
 ## Quick Start
 
-1. **Set up a provider:**
+1. **Set up aicommit for your repository:**
 ```bash
-aicommit --add-provider
+aicommit --init
 ```
+It asks only about what is missing: a provider (if none is set up), a `.gitignore`, the `prepare-commit-msg` hook, and message options for this repository (language, gitmoji, subject length, saved as `AICOMMIT_*` keys in `.env`). Running it again is safe. To add only a provider, use `aicommit --add-provider`.
 
 2. **Generate a commit message:**
 ```bash
