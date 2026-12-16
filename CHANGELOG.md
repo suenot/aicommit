@@ -4,32 +4,6 @@ All notable changes to aicommit are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
-### Added
-
-- `--by-file` makes one commit per staged file, each with its own message. A rename is one commit with both paths; only staged content is committed, so unstaged edits stay in the working tree; the repository's hooks run for every commit. It works with `--add`, `--pull` and `--push`.
-- `--by-feature` asks the model which staged files belong to the same change and makes one commit per group, each with its own message. Files matched by `.aicommitignore` are not shown to the model; they go together into the last commit with a plain message.
-- Version sync for more ecosystems: `--version-python` (pyproject.toml, setup.cfg, setup.py), `--version-gradle` (gradle.properties or build.gradle), `--version-maven` (the project's own version in pom.xml, or its `${revision}` property) and `--version-helm` (version and appVersion in Chart.yaml). `--version-npm` also updates package-lock.json.
-- commitlint support: when the repository has a commitlint config (package.json, `.commitlintrc*` or `commitlint.config.*`), its types, scopes, length, case and full-stop rules go into the prompt, so the message passes the project's `commit-msg` check. `header-max-length` also cuts a longer subject, like `--max-length`.
-- `aicommit --init` sets up a repository in one step and asks only about what is missing: a provider, a `.gitignore`, the `prepare-commit-msg` hook, and message options (language, gitmoji, subject length) saved as `AICOMMIT_*` keys in `.env`. It offers to add `.env` to `.gitignore` when git does not ignore it.
-
-### Fixed
-
-- Every git call runs git directly instead of through `sh -c`, so aicommit no longer needs a POSIX shell on PATH. On Windows it works without Git Bash's tools on PATH; CI now checks this on every platform with an end-to-end run against a mock API.
-- Watch mode commits files whose names hold quotes, spaces or non-ASCII characters. Before, `git ls-files` printed such names quoted and `git add` could not find them.
-- `--add` stages every change with `git add -A`. Before, it skipped a run with only deleted files ("No changes to commit"), and from a subdirectory it staged only that directory.
-- `--pull --push` on a branch that is not on origin yet pushes it. Before, skipping the pull also skipped the push, without saying so. The help and docs now say that `--pull` runs after the commit, as it always did, not before.
-- Log lines go to stderr. Before, they went to stdout, so `--dry-run`, `--last`, the VS Code extension and the prepare-commit-msg hook got them along with the message: with the hook installed, a commit message started with four log lines and color codes. The three "logging initialized" lines are now debug level; colors are used only when stderr is a terminal.
-- `--version-cargo` works in any Rust project. Before, it looked for a package named `aicommit` in Cargo.lock and ran `cargo update --package aicommit`, which failed everywhere else; now it runs `cargo update --workspace`, offline first, and also handles `[workspace.package]`.
-- `--version-npm` changes only the version in package.json. Before, it rewrote the file with its keys sorted alphabetically.
-- The version flags stage only the files they changed. Before, they ran `git add .` and committed every change in the working tree, even without `--add`. A version flag without `--version-file` now stops with an error instead of committing, and the version file keeps its trailing newline.
-
-- Simple Free mode jails a model after three failures in a row, as documented. Before, one success in the last 24 hours kept a failing model out of jail however often it failed, and a model with old failures was jailed on its first new one after a quiet day. A success now also lifts the blacklist.
-- Large diffs are cut file by file (3000 characters per file) before the 15000-character total limit, as intended. Before, the split looked for a regex as plain text and never matched, so one big file could push every other file out of the prompt.
-
-### Security
-
-- Watch mode no longer passes file names through a shell. In earlier versions a file named like `x$(command).txt` in the working tree made `--watch` run that command. Update if you use `--watch`.
-
 ## [0.3.0] - 2026-12-17
 
 ### Added
@@ -38,6 +12,11 @@ All notable changes to aicommit are documented here. The format follows [Keep a 
 - `--clipboard` (`-c`) copies the message instead of committing, with pbcopy, PowerShell, wl-copy, xclip or xsel; non-ASCII text survives on every platform. It also works with `--dry-run` and `--generate`.
 - `--amend` writes a new message for the last commit from what the amended commit will hold (the last commit plus staged changes) and runs `git commit --amend`. It warns when the commit is already on a remote and never pushes.
 - `--last` prints the last generated message of the repository (`--last -c` copies it). A failed commit, such as one a pre-commit hook rejects, prints the message and the command that retries it (`aicommit --last | git commit -F -`, or `--amend -F -` after an amend). The saved file is replaced atomically, so it never holds half of a message.
+- `--by-file` makes one commit per staged file, each with its own message. A rename is one commit with both paths; only staged content is committed, so unstaged edits stay in the working tree; the repository's hooks run for every commit. It works with `--add`, `--pull` and `--push`.
+- `--by-feature` asks the model which staged files belong to the same change and makes one commit per group, each with its own message. Files matched by `.aicommitignore` are not shown to the model; they go together into the last commit with a plain message.
+- Version sync for more ecosystems: `--version-python` (pyproject.toml, setup.cfg, setup.py), `--version-gradle` (gradle.properties or build.gradle), `--version-maven` (the project's own version in pom.xml, or its `${revision}` property) and `--version-helm` (version and appVersion in Chart.yaml). `--version-npm` also updates package-lock.json.
+- commitlint support: when the repository has a commitlint config (package.json, `.commitlintrc*` or `commitlint.config.*`), its types, scopes, length, case and full-stop rules go into the prompt, so the message passes the project's `commit-msg` check. `header-max-length` also cuts a longer subject, like `--max-length`.
+- `aicommit --init` sets up a repository in one step and asks only about what is missing: a provider, a `.gitignore`, the `prepare-commit-msg` hook, and message options (language, gitmoji, subject length) saved as `AICOMMIT_*` keys in `.env`. It offers to add `.env` to `.gitignore` when git does not ignore it.
 
 ### Changed
 
@@ -51,6 +30,20 @@ All notable changes to aicommit are documented here. The format follows [Keep a 
 
 - Wiki pages no longer name flags that do not exist (`--configure`, `--list-providers`, `--reset-config`, `--jail-model`, `--unjail-model`, `--blacklist-model`, `--list-models`, `--version-bump`, `--sync-cargo`, `--version-patch`, `--version-minor`, `--version-major`, `--edit-delay`); each now names the real flag or says there is none. The Quick Start table of contents, the footer's Features, Installation and Usage links on wiki pages, and the footer's license link work again.
 - Replies from OpenAI-compatible servers that leave out `usage`, send `"usage": null` or skip `total_tokens` no longer fail with "missing field `total_tokens`". Missing counts are 0, and the cost uses prompt + completion tokens.
+- Every git call runs git directly instead of through `sh -c`, so aicommit no longer needs a POSIX shell on PATH. On Windows it works without Git Bash's tools on PATH; CI now checks this on every platform with an end-to-end run against a mock API.
+- Watch mode commits files whose names hold quotes, spaces or non-ASCII characters. Before, `git ls-files` printed such names quoted and `git add` could not find them.
+- `--add` stages every change with `git add -A`. Before, it skipped a run with only deleted files ("No changes to commit"), and from a subdirectory it staged only that directory.
+- `--pull --push` on a branch that is not on origin yet pushes it. Before, skipping the pull also skipped the push, without saying so. The help and docs now say that `--pull` runs after the commit, as it always did, not before.
+- Log lines go to stderr. Before, they went to stdout, so `--dry-run`, `--last`, the VS Code extension and the prepare-commit-msg hook got them along with the message: with the hook installed, a commit message started with four log lines and color codes. The three "logging initialized" lines are now debug level; colors are used only when stderr is a terminal.
+- `--version-cargo` works in any Rust project. Before, it looked for a package named `aicommit` in Cargo.lock and ran `cargo update --package aicommit`, which failed everywhere else; now it runs `cargo update --workspace`, offline first, and also handles `[workspace.package]`.
+- `--version-npm` changes only the version in package.json. Before, it rewrote the file with its keys sorted alphabetically.
+- The version flags stage only the files they changed. Before, they ran `git add .` and committed every change in the working tree, even without `--add`. A version flag without `--version-file` now stops with an error instead of committing, and the version file keeps its trailing newline.
+- Simple Free mode jails a model after three failures in a row, as documented. Before, one success in the last 24 hours kept a failing model out of jail however often it failed, and a model with old failures was jailed on its first new one after a quiet day. A success now also lifts the blacklist.
+- Large diffs are cut file by file (3000 characters per file) before the 15000-character total limit, as intended. Before, the split looked for a regex as plain text and never matched, so one big file could push every other file out of the prompt.
+
+### Security
+
+- Watch mode no longer passes file names through a shell. In earlier versions a file named like `x$(command).txt` in the working tree made `--watch` run that command. Update if you use `--watch`.
 
 ## [0.2.0] - 2026-12-16
 

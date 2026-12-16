@@ -346,9 +346,13 @@ pub async fn run_split(config: &Config, cli: &Cli) -> Result<(), String> {
             return Err(left(format!("Empty commit message for {}.", label)));
         }
 
-        crate::last_message::save(&message);
+        // Best effort: rerunning the split is the retry, so a failed save only loses --last.
+        let _ = crate::last_message::save(&message);
         let result = commit_paths(&top, &index, &paths, &message);
         let _ = std::fs::remove_file(&index);
+        if result.is_err() {
+            eprintln!("The message for {} was:\n\n{}\n", label, message);
+        }
         result.map_err(left)?;
         println!("[{}/{}] {}: {}", done + 1, total, label, message.lines().next().unwrap_or(""));
     }
