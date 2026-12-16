@@ -163,8 +163,8 @@ async fn main() -> Result<(), String> {
 
     info!("Starting aicommit version {}", get_version());
 
-    // Check .gitignore at startup
-    if !cli.no_gitignore_check {
+    // Check .gitignore at startup (--last only reads, so it changes nothing)
+    if !cli.no_gitignore_check && !cli.last {
         Config::check_gitignore()?;
     }
 
@@ -540,7 +540,7 @@ async fn dry_run(cli: &Cli) -> Result<String, String> {
     }
 
     // In dry-run mode, only return the generated message
-    last_message::save(&message);
+    let _ = last_message::save(&message);
     Ok(message)
 }
 

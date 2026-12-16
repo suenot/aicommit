@@ -492,6 +492,10 @@ fn amend_diff() -> Result<String, String> {
     }
     let base = if git_succeeds(&["rev-parse", "--verify", "-q", "HEAD^"]) {
         "HEAD^".to_string()
+    } else if has_parent(&git_stdout(&["cat-file", "commit", "HEAD"])?) {
+        // A shallow clone: the parent exists but is not here. The empty tree
+        // would make every file look new.
+        return Err("The parent of the last commit is not in this clone (a shallow clone). Fetch it with 'git fetch --deepen=1' and try again.".to_string());
     } else {
         // The empty tree: its id depends on the repository's hash algorithm.
         git_stdout(&["hash-object", "-t", "tree", "--stdin"])?.trim().to_string()
@@ -501,6 +505,59 @@ fn amend_diff() -> Result<String, String> {
         return Err("Nothing to describe: the last commit and the staged changes are empty".to_string());
     }
     Ok(diff)
+}
+
+/// Whether a raw commit object (`git cat-file commit`) names a parent.
+fn has_parent(commit: &str) -> bool {
+    commit.lines().take_while(|l| !l.is_empty()).any(|l| l.starts_with("parent "))
+}
+
+/// The commit an amend replaces and the staged tree its message describes,
+/// checked again right before the amend.
+struct AmendTarget {
+    head: String,
+    tree: String,
+}
+
+impl AmendTarget {
+    fn capture() -> Result<Self, String> {
+        Ok(AmendTarget {
+            head: git_stdout(&["rev-parse", "HEAD"])?.trim().to_string(),
+            tree: git_stdout(&["write-tree"])?.trim().to_string(),
+        })
+    }
+
+    fn check(&self) -> Result<(), String> {
+        let now = AmendTarget::capture()?;
+        if now.head != self.head {
+            return Err(format!(
+                "The last commit changed ({} is now {}) while the message was being written. Nothing amended.",
+                &self.head[..self.head.len().min(12)],
+                &now.head[..now.head.len().min(12)]
+            ));
+        }
+        if now.tree != self.tree {
+            return Err("The staged changes changed while the message was being written. Nothing amended.".to_string());
+        }
+        Ok(())
+    }
+}
+
+/// Printed when the commit does not happen: the message itself (the saved copy
+/// can be replaced by a later run) and how to retry this commit or amend.
+fn failed_commit_note(message: &str, saved: &Result<(), String>, amend: bool) -> String {
+    let retry = if amend {
+        "check that HEAD is still the commit to amend, then run: aicommit --last | git commit --amend -F -"
+    } else {
+        "run: aicommit --last | git commit -F -"
+    };
+    match saved {
+        Ok(()) => format!(
+            "The message was:\n\n{}\n\nIt is saved: after fixing the problem, {}\n(--last shows the latest message generated in this repository.)",
+            message, retry
+        ),
+        Err(e) => format!("The message was:\n\n{}\n\nIt could not be saved ({}); copy it from above.", message, e),
+    }
 }
 
 /// Remote branches that already contain HEAD, e.g. "origin/main".
@@ -570,6 +627,7 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
 
     // Get the diff (will handle git add if needed)
     let diff = get_git_diff(cli)?;
+    let amend_target = if cli.amend && !cli.clipboard { Some(AmendTarget::capture()?) } else { None };
 
     // Show diff in verbose mode
     if cli.verbose {
@@ -615,7 +673,7 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
         message
     };
 
-    crate::last_message::save(&message);
+    let saved = crate::last_message::save(&message);
 
     if cli.clipboard {
         let tool = crate::clipboard::copy(&message)?;
@@ -633,8 +691,14 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
         }
     }
 
-    create_git_commit(&message, cli.amend)
-        .map_err(|e| format!("{}\nThe message is saved: run 'aicommit --last' to see it.", e))?;
+    let committed = match &amend_target {
+        Some(target) => target.check().and_then(|_| create_git_commit(&message, true)),
+        None => create_git_commit(&message, cli.amend),
+    };
+    if let Err(e) = committed {
+        eprintln!("{}", failed_commit_note(&message, &saved, cli.amend));
+        return Err(e);
+    }
 
     // Tag the commit that carries the new version and push the tag.
     if cli.version_github {
@@ -1453,4 +1517,27 @@ pub async fn generate_opencode_commit_message(_config: &OpenCodeConfig, diff: &s
     };
 
     Ok((commit_message, usage))
+}
+
+#[cfg(test)]
+mod amend_tests {
+    use super::{failed_commit_note, has_parent};
+
+    #[test]
+    fn parent_headers_mark_a_non_root_commit() {
+        let child = "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nparent 1111111111111111111111111111111111111111\nauthor A <a@b> 1 +0000\n\nparent in the message\n";
+        let root = "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@b> 1 +0000\n\nparent in the message\n";
+        assert!(has_parent(child));
+        assert!(!has_parent(root));
+    }
+
+    #[test]
+    fn failed_commit_note_shows_the_message_and_the_right_retry() {
+        let note = failed_commit_note("feat: x", &Ok(()), false);
+        assert!(note.contains("feat: x") && note.contains("git commit -F -") && !note.contains("--amend"));
+        let note = failed_commit_note("feat: x", &Ok(()), true);
+        assert!(note.contains("still the commit to amend") && note.contains("git commit --amend -F -"));
+        let note = failed_commit_note("feat: x", &Err("disk full".into()), false);
+        assert!(note.contains("feat: x") && note.contains("could not be saved (disk full)") && !note.contains("aicommit --last"));
+    }
 }

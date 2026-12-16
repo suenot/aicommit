@@ -11,7 +11,7 @@ All notable changes to aicommit are documented here. The format follows [Keep a 
 - Interactive mode: `--generate [N]` (`-g`) shows 1 to 5 messages, then lets you commit one, edit it in `$EDITOR`, regenerate (the model is told which messages to avoid), or add context and regenerate. It needs a terminal; `--dry-run` stays the way to print a message in scripts.
 - `--clipboard` (`-c`) copies the message instead of committing, with pbcopy, PowerShell, wl-copy, xclip or xsel; non-ASCII text survives on every platform. It also works with `--dry-run` and `--generate`.
 - `--amend` writes a new message for the last commit from what the amended commit will hold (the last commit plus staged changes) and runs `git commit --amend`. It warns when the commit is already on a remote and never pushes.
-- `--last` prints the last generated message of the repository (`--last -c` copies it). A failed commit, such as one a pre-commit hook rejects, says the message is saved.
+- `--last` prints the last generated message of the repository (`--last -c` copies it). A failed commit, such as one a pre-commit hook rejects, prints the message and the command that retries it (`aicommit --last | git commit -F -`, or `--amend -F -` after an amend). The saved file is replaced atomically, so it never holds half of a message.
 
 ### Changed
 

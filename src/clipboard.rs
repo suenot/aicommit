@@ -55,6 +55,46 @@ fn tools(os: &str, wayland: bool, text: &str) -> Vec<Tool> {
     }
 }
 
+/// A new file in the temp directory for a tool's stderr, removed on drop. A
+/// regular file can stay open in a forked clipboard server without blocking anyone.
+struct ErrorLog(Option<(std::path::PathBuf, std::fs::File)>);
+
+impl ErrorLog {
+    fn create(program: &str) -> Self {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0);
+        let path = std::env::temp_dir().join(format!("aicommit-{}-{}-{}.err", program, std::process::id(), nanos));
+        // create_new: never follow a file or link someone else put there.
+        let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).ok();
+        ErrorLog(file.map(|f| (path, f)))
+    }
+
+    fn stdio(&self) -> Stdio {
+        match self.0.as_ref().and_then(|(_, f)| f.try_clone().ok()) {
+            Some(file) => Stdio::from(file),
+            None => Stdio::null(),
+        }
+    }
+
+    fn read(&self) -> String {
+        self.0
+            .as_ref()
+            .and_then(|(path, _)| std::fs::read_to_string(path).ok())
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default()
+    }
+}
+
+impl Drop for ErrorLog {
+    fn drop(&mut self) {
+        if let Some((path, _)) = self.0.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 /// Copies `text`. Returns the name of the tool that did it.
 pub fn copy(text: &str) -> Result<&'static str, String> {
     let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
@@ -66,9 +106,11 @@ pub fn copy(text: &str) -> Result<&'static str, String> {
         cmd.args(&tool.args)
             .stdin(if tool.stdin { Stdio::piped() } else { Stdio::null() })
             // xclip and wl-copy fork a child that keeps serving the text; it must
-            // not hold a pipe of ours, or waiting for it would never end.
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit());
+            // not hold a pipe of ours (or of whoever reads our output), or waiting
+            // for it would never end. Its errors go to a temporary file instead.
+            .stdout(Stdio::null());
+        let errors = ErrorLog::create(tool.program);
+        cmd.stderr(errors.stdio());
         if tool.program == "pbcopy" {
             // pbcopy reads the locale to decode its input.
             cmd.env("LANG", "en_US.UTF-8");
@@ -93,7 +135,12 @@ pub fn copy(text: &str) -> Result<&'static str, String> {
         if status.success() {
             return Ok(tool.program);
         }
-        return Err(format!("{} exited with {}", tool.program, status));
+        let details = errors.read();
+        return Err(if details.is_empty() {
+            format!("{} exited with {}", tool.program, status)
+        } else {
+            format!("{} exited with {}: {}", tool.program, status, details)
+        });
     }
 
     Err(format!(

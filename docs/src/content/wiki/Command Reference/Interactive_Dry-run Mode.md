@@ -68,4 +68,6 @@ aicommit --last             # print it
 aicommit --last -c          # copy it
 ```
 
-Every generated message is saved in the repository's git directory (`.git/AICOMMIT_LAST_MSG`). When a commit fails, for example because a pre-commit hook rejects it, aicommit says the message is saved; after fixing the problem, `git commit -m "$(aicommit --last)"` commits it without a new request.
+Every generated message is saved in the repository's git directory (`.git/AICOMMIT_LAST_MSG`). When a commit fails, for example because a pre-commit hook rejects it, aicommit prints the message and how to retry; after fixing the problem, `aicommit --last | git commit -F -` commits it without a new request. After a failed `--amend`, check that `HEAD` is still the commit to amend and run `aicommit --last | git commit --amend -F -`.
+
+The file holds the latest message generated in the repository, so a later run (an IDE preview, another terminal) replaces it; the failure output keeps your message either way. An `--amend` is refused when the last commit or the staged changes change while the message is being written, and in a shallow clone whose last commit has a parent that was not fetched.
