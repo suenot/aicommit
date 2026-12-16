@@ -13,14 +13,11 @@ pub async fn get_available_free_models(api_key: &str, simulate_offline: bool) ->
         return fallback_to_preferred_models();
     }
     
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10)) // Add a reasonable timeout
-        .build()
-        .unwrap_or_default();
+    let client = crate::http::client(10)?;
     
     // Try to fetch models from OpenRouter API
     let response = match tokio::time::timeout(
-        std::time::Duration::from_secs(15),
+        std::time::Duration::from_secs(crate::http::timeout_secs(10) + 5),
         client.get("https://openrouter.ai/api/v1/models")
             .header("Authorization", format!("Bearer {}", api_key))
             .header("HTTP-Referer", "https://suenot.github.io/aicommit/")
