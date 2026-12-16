@@ -93,7 +93,7 @@ aicommit [--add] [--pull] [--push] [--verbose]
 - May push/pull from remote repositories
 - Updates configuration state when using version management flags
 
-When no flags are provided, aicommit operates on already-staged changes only. With `--add`, it stages all modified files before committing. The `--pull` and `--push` flags enable automatic synchronization with the remote repository, including automatic upstream branch setup for new branches.
+When no flags are provided, aicommit operates on already-staged changes only. With `--add`, it stages all changes (new, changed and deleted files) before committing. The `--pull` and `--push` flags enable automatic synchronization with the remote repository, including automatic upstream branch setup for new branches.
 
 **Section sources**
 - [main.rs](file://src/main.rs#L100-L105)
@@ -540,7 +540,7 @@ aicommit commands have several important behavioral side effects that affect bot
 
 ### Automatic Staging
 
-When using the `--add` flag, aicommit automatically stages all changes in the repository using `git add .`. This bypasses the need for manual staging and ensures that all modified files are included in the commit.
+When using the `--add` flag, aicommit automatically stages all changes in the repository using `git add -A`, deleted files included. This bypasses the need for manual staging and ensures that all modified files are included in the commit.
 
 [SPEC SYMBOL](file://src/main.rs#L90-L95)
 

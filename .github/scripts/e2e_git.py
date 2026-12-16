@@ -144,6 +144,14 @@ def main():
         check(git("rev-list", "--count", "HEAD", cwd=repo) == count, "amend keeps the commit count")
         check(git("status", "--porcelain", cwd=repo) == "", "amend committed the change")
 
+        # --add stages deletions and the whole repository, also from a subdirectory.
+        (repo / NAMES[0]).unlink()
+        (repo / "sub").mkdir()
+        (repo / "sub" / "new.txt").write_text("new\n", encoding="utf-8")
+        aicommit("--add", cwd=repo / "sub")
+        check(NAMES[0] not in git("ls-files", "-z", cwd=repo).split("\0"), "--add commits a deleted file")
+        check(git("status", "--porcelain", cwd=repo) == "", "--add from a subdirectory stages the whole repository")
+
         # stdout holds only the message: scripts and the prepare-commit-msg hook read it.
         (repo / "local.txt").write_text("local, hook\n", encoding="utf-8")
         check(aicommit("--dry-run", cwd=repo).splitlines() == [MESSAGE], "--dry-run prints only the message")

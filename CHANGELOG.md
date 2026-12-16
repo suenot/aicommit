@@ -8,6 +8,7 @@ All notable changes to aicommit are documented here. The format follows [Keep a 
 
 - Every git call runs git directly instead of through `sh -c`, so aicommit no longer needs a POSIX shell on PATH. On Windows it works without Git Bash's tools on PATH; CI now checks this on every platform with an end-to-end run against a mock API.
 - Watch mode commits files whose names hold quotes, spaces or non-ASCII characters. Before, `git ls-files` printed such names quoted and `git add` could not find them.
+- `--add` stages every change with `git add -A`. Before, it skipped a run with only deleted files ("No changes to commit"), and from a subdirectory it staged only that directory.
 - Log lines go to stderr. Before, they went to stdout, so `--dry-run`, `--last`, the VS Code extension and the prepare-commit-msg hook got them along with the message: with the hook installed, a commit message started with four log lines and color codes. The three "logging initialized" lines are now debug level; colors are used only when stderr is a terminal.
 
 ### Security

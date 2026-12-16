@@ -365,22 +365,11 @@ pub fn get_git_diff(cli: &Cli) -> Result<String, String> {
         return Err("Current directory is not a git repository".to_string());
     }
 
-    // Check for unstaged changes first
-    let status_output = Command::new("git")
-        .args(["status", "--porcelain"])
-        .output()
-        .map_err(|e| format!("Failed to execute git status: {}", e))?;
-
-    let status = String::from_utf8_lossy(&status_output.stdout).to_string();
-    
-    // If --add flag is set and there are unstaged changes, add them
-    if cli.add && status.lines().any(|line| {
-        line.starts_with(" M") || // Modified but not staged
-        line.starts_with("MM") || // Modified and staged with new modifications
-        line.starts_with("??")    // Untracked files
-    }) {
+    // --add stages everything: new, changed and deleted files in the whole
+    // repository, also when aicommit runs in a subdirectory.
+    if cli.add {
         let add_output = Command::new("git")
-            .args(["add", "."])
+            .args(["add", "-A"])
             .output()
             .map_err(|e| format!("Failed to execute git add: {}", e))?;
 

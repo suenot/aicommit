@@ -137,7 +137,7 @@ Empty commit errors appear as "No changes to commit" when running aicommit. This
 aicommit --add
 ```
 
-In src/main.rs, the get_git_diff function checks for both staged and unstaged changes. When --add is specified, it executes git add . before attempting to generate the commit message.
+With --add, aicommit runs `git add -A` before it writes the message: new, changed and deleted files in the whole repository are staged, also when you run it from a subdirectory.
 
 Failed push operations often result from missing upstream branch configuration. aicommit automatically handles upstream setup by checking if the current branch has a tracking relationship. If not, it uses git push --set-upstream origin <branch> to establish the connection. You can observe this process in verbose mode:
 ```bash
