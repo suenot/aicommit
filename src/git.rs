@@ -449,6 +449,11 @@ pub fn create_git_commit(message: &str) -> Result<(), String> {
 
 // From: 034_function_run_commit.rs
 pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
+    // Before any version bump or staging, so a run that cannot ask leaves nothing behind.
+    if cli.generate.is_some() {
+        crate::interactive::require_terminal()?;
+    }
+
     // Update versions if specified
     let mut new_version = String::new();
 
@@ -508,64 +513,37 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
         println!("\n=== Git Diff ===\n{}", diff);
     }
 
-    // Generate commit message based on the active provider
-    let (message, usage_info) = {
-        let active_provider = select_provider(config, cli)?;
-
-        let mut attempt_count = 0;
-        loop {
-            if attempt_count > 0 {
-                println!("Retry attempt {} of {}", attempt_count + 1, config.retry_attempts);
-                tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
-            }
-
-            let result = match &active_provider {
-                ProviderConfig::OpenRouter(c) => generate_openrouter_commit_message(c, &diff, cli).await,
-                ProviderConfig::Ollama(c) => generate_ollama_commit_message(c, &diff, cli).await,
-                ProviderConfig::OpenAICompatible(c) => generate_openai_compatible_commit_message(c, &diff, cli).await,
-                ProviderConfig::SimpleFreeOpenRouter(c) => {
-                    // We need to mutate the config to track failed models, so we need to load it again to update later
-                    let mut c_clone = c.clone();
-                    let result = generate_simple_free_commit_message(&mut c_clone, &diff, cli).await;
-
-                    // We've already saved the model information in the result
-                    result
-                },
-                ProviderConfig::ClaudeCode(c) => generate_claude_code_commit_message(c, &diff, cli).await,
-                ProviderConfig::OpenCode(c) => generate_opencode_commit_message(c, &diff, cli).await,
-            };
-
-            match result {
-                Ok(result) => {
-                    if attempt_count > 0 {
-                        println!("Successfully generated commit message after {} attempts", attempt_count + 1);
-                    }
-                    break result;
+    let mut active_provider = select_provider(config, cli)?;
+    let message = if cli.generate.is_some() {
+        match crate::interactive::choose_message(config, &mut active_provider, &diff, cli, "Commit").await? {
+            Some(message) => message,
+            None => {
+                if cli.version_iterate || cli.version_cargo || cli.version_npm {
+                    println!("Cancelled, nothing committed. The version changes stay staged.");
+                } else {
+                    println!("Cancelled, nothing committed.");
                 }
-                Err(e) => {
-                    println!("Attempt {} failed: {}", attempt_count + 1, e);
-                    attempt_count += 1;
-                    if attempt_count >= config.retry_attempts {
-                        return Err(format!("Failed to generate commit message after {} attempts. Last error: {}", config.retry_attempts, e));
-                    }
-                }
+                return Ok(());
             }
         }
+    } else {
+        let (message, usage_info) = generate_with_retry(config, &mut active_provider, &diff, cli).await?;
+
+        // Final validation before committing
+        if message.trim().is_empty() {
+            return Err("Aborting commit due to empty commit message.".to_string());
+        }
+
+        println!("Generated commit message: \"{}\"\n", message);
+        println!("Tokens: {}↑ {}↓", usage_info.input_tokens, usage_info.output_tokens);
+        println!("API Cost: ${:.4}", usage_info.total_cost);
+
+        // Display which model was used for Simple Free mode if applicable
+        if let Some(model) = &usage_info.model_used {
+            println!("Model used: {}", model);
+        }
+        message
     };
-
-    // Final validation before committing
-    if message.trim().is_empty() {
-        return Err("Aborting commit due to empty commit message.".to_string());
-    }
-
-    println!("Generated commit message: \"{}\"\n", message);
-    println!("Tokens: {}↑ {}↓", usage_info.input_tokens, usage_info.output_tokens);
-    println!("API Cost: ${:.4}", usage_info.total_cost);
-
-    // Display which model was used for Simple Free mode if applicable
-    if let Some(model) = &usage_info.model_used {
-        println!("Model used: {}", model);
-    }
 
     create_git_commit(&message)?;
 
@@ -726,6 +704,53 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// Asks the active provider for a message, retrying up to `retry_attempts` times.
+/// Retry notes go to stderr, so stdout stays clean for --dry-run. The provider is
+/// `&mut` because Simple Free records model results in it: later calls in the
+/// same run (retries, more candidates) must see them.
+pub async fn generate_with_retry(
+    config: &Config,
+    provider: &mut ProviderConfig,
+    diff: &str,
+    cli: &Cli,
+) -> Result<(String, UsageInfo), String> {
+    let mut attempt_count = 0;
+    loop {
+        if attempt_count > 0 {
+            eprintln!("Retry attempt {} of {}", attempt_count + 1, config.retry_attempts);
+            tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+        }
+
+        let result = match provider {
+            ProviderConfig::OpenRouter(c) => generate_openrouter_commit_message(c, diff, cli).await,
+            ProviderConfig::Ollama(c) => generate_ollama_commit_message(c, diff, cli).await,
+            ProviderConfig::OpenAICompatible(c) => generate_openai_compatible_commit_message(c, diff, cli).await,
+            ProviderConfig::SimpleFreeOpenRouter(c) => generate_simple_free_commit_message(c, diff, cli).await,
+            ProviderConfig::ClaudeCode(c) => generate_claude_code_commit_message(c, diff, cli).await,
+            ProviderConfig::OpenCode(c) => generate_opencode_commit_message(c, diff, cli).await,
+        };
+
+        match result {
+            Ok(result) => {
+                if attempt_count > 0 {
+                    eprintln!("Successfully generated commit message after {} attempts", attempt_count + 1);
+                }
+                return Ok(result);
+            }
+            Err(e) => {
+                eprintln!("Attempt {} failed: {}", attempt_count + 1, e);
+                attempt_count += 1;
+                if attempt_count >= config.retry_attempts {
+                    return Err(format!(
+                        "Failed to generate commit message after {} attempts. Last error: {}",
+                        config.retry_attempts, e
+                    ));
+                }
+            }
+        }
+    }
 }
 
 // Shared by all generators: the prompt for this run and the reply handling.
@@ -1048,9 +1073,10 @@ pub async fn generate_simple_free_commit_message(
     let available_models = match get_available_free_models(&config.api_key, cli.simulate_offline).await {
         Ok(models) => models,
         Err(e) => {
-            println!("Error fetching models from OpenRouter: {}", e);
-            println!("This could be due to network connectivity issues or API changes.");
-            println!("Using fallback predefined free models list...");
+            // stderr, so `msg=$(aicommit --dry-run)` captures only the message.
+            eprintln!("Error fetching models from OpenRouter: {}", e);
+            eprintln!("This could be due to network connectivity issues or API changes.");
+            eprintln!("Using fallback predefined free models list...");
             
             // As a last resort, try to use our predefined list directly
             match fallback_to_preferred_models() {
