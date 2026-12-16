@@ -1,0 +1,25 @@
+---
+// The aicommit mark: an "ai" ligature. The bowl of the "a" is a commit on a branch,
+// the shared stem is the branch, and the dot of the "i" is a spark.
+interface Props { size?: number; label?: string; class?: string }
+const { size = 32, label, class: cls } = Astro.props;
+---
+<svg
+  class:list={['mark', cls]}
+  width={size}
+  height={size}
+  viewBox="0 0 64 64"
+  role={label ? 'img' : undefined}
+  aria-label={label}
+  aria-hidden={label ? undefined : 'true'}
+  focusable="false"
+>
+  <circle cx="29.5" cy="40.5" r="13.5" fill="none" stroke="currentColor" stroke-width="7" />
+  <path d="M43 27V54" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" />
+  <path class="spark" d="M43 2.5C43.9 8.6 44.9 10.1 51.5 11C44.9 11.9 43.9 13.4 43 19.5C42.1 13.4 41.1 11.9 34.5 11C41.1 10.1 42.1 8.6 43 2.5Z" />
+</svg>
+
+<style>
+  .mark { flex: none; }
+  .spark { fill: var(--spark); }
+</style>

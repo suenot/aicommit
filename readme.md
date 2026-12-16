@@ -1,5 +1,8 @@
 # aicommit
-![logo](./docs/aicommit-logo.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/public/brand/lockup-dark.png">
+  <img src="docs/public/brand/lockup-light.png" alt="aicommit" width="320">
+</picture>
 
 [![Crates.io](https://img.shields.io/crates/v/aicommit.svg)](https://crates.io/crates/aicommit)
 [![Documentation](https://docs.rs/aicommit/badge.svg)](https://docs.rs/aicommit)
@@ -7,7 +10,7 @@
 [![VS Code Marketplace](https://img.shields.io/visual-studio-marketplace/v/suenot.suenot-aicommit-vscode?label=VS%20Code%20extension&color=23a2f0)](https://marketplace.visualstudio.com/items?itemName=suenot.suenot-aicommit-vscode)
 [![Wiki](https://img.shields.io/badge/wiki-documentation-blue)](docs/wiki/)
 
-📚 [Website & Documentation](https://suenot.github.io/aicommit/)
+📚 [Website & Documentation](https://aicommit.suenot.com/)
 
 A CLI tool that generates concise and descriptive git commit messages using LLMs (Large Language Models).
 
@@ -265,7 +268,7 @@ aicommit -g      # one message, then: Commit, Edit in $EDITOR, Regenerate, Add c
 aicommit -g 3    # three different messages to pick from (one request each)
 ```
 
-`--generate` (`-g`) takes 1 to 5 messages. **Regenerate** asks for messages that differ from the ones shown; **Add context and regenerate** asks what changed and why and adds it to the prompt. It needs a terminal; in scripts use `--dry-run`, which only prints a message. Details: [Interactive and Dry-run Modes](https://suenot.github.io/aicommit/wiki/command-reference/interactive_dry-run-mode/).
+`--generate` (`-g`) takes 1 to 5 messages. **Regenerate** asks for messages that differ from the ones shown; **Add context and regenerate** asks what changed and why and adds it to the prompt. It needs a terminal; in scripts use `--dry-run`, which only prints a message. Details: [Interactive and Dry-run Modes](https://aicommit.suenot.com/wiki/command-reference/interactive_dry-run-mode/).
 
 ### Clipboard, amend and the last message
 
@@ -275,7 +278,7 @@ aicommit --amend            # new message for the last commit, staged changes in
 aicommit --last             # print the last generated message, e.g. after a hook rejected the commit
 ```
 
-`--amend` never pushes; if the commit is already on a remote, aicommit reminds you that pushing needs `--force-with-lease`. Details: [Interactive and Dry-run Modes](https://suenot.github.io/aicommit/wiki/command-reference/interactive_dry-run-mode/).
+`--amend` never pushes; if the commit is already on a remote, aicommit reminds you that pushing needs `--force-with-lease`. Details: [Interactive and Dry-run Modes](https://aicommit.suenot.com/wiki/command-reference/interactive_dry-run-mode/).
 
 ### One commit per file or per feature
 

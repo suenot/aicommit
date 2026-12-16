@@ -1,0 +1,56 @@
+---
+// Renders ```mermaid blocks in the browser. Loaded only on pages that have one.
+---
+<script>
+  const blocks = [...document.querySelectorAll<HTMLElement>('pre > code.language-mermaid, pre[data-language="mermaid"] > code')];
+  if (blocks.length) {
+    const css = getComputedStyle(document.documentElement);
+    const v = (name: string) => css.getPropertyValue(name).trim();
+    const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+    const { default: mermaid } = await import('mermaid');
+    mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: 'strict',
+      theme: 'base',
+      darkMode: dark,
+      fontFamily: v('--sans'),
+      themeVariables: {
+        background: v('--paper'),
+        primaryColor: v('--panel'),
+        primaryTextColor: v('--ink'),
+        primaryBorderColor: v('--muted'),
+        secondaryColor: v('--paper'),
+        tertiaryColor: v('--paper'),
+        lineColor: v('--muted'),
+        textColor: v('--ink'),
+        noteBkgColor: v('--panel'),
+        noteTextColor: v('--ink'),
+        noteBorderColor: v('--rule'),
+        actorBkg: v('--panel'),
+        actorBorder: v('--muted'),
+        actorTextColor: v('--ink'),
+        signalColor: v('--ink'),
+        signalTextColor: v('--ink'),
+        labelBoxBkgColor: v('--panel'),
+        labelTextColor: v('--ink'),
+        edgeLabelBackground: v('--paper'),
+        clusterBkg: v('--paper'),
+        clusterBorder: v('--rule'),
+        fontSize: '15px',
+      },
+    });
+    const nodes = blocks.map((code) => {
+      const pre = code.parentElement!;
+      const div = document.createElement('div');
+      div.className = 'mermaid';
+      div.textContent = code.textContent ?? '';
+      pre.replaceWith(div);
+      return div;
+    });
+    try {
+      await mermaid.run({ nodes, suppressErrors: true });
+    } catch (e) {
+      console.warn('mermaid', e);
+    }
+  }
+</script>

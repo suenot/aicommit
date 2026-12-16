@@ -1,12 +1,14 @@
-name: Deploy Docs
+name: Redirect old docs links
+
+# The site is built and served by Vercel at https://aicommit.suenot.com (see vercel.json).
+# GitHub Pages keeps only a redirect, so old https://suenot.github.io/aicommit/... links
+# land on the same page of the new site.
 
 on:
   push:
     branches: [master]
     paths:
-      - 'docs/**'
-      - 'CHANGELOG.md'
-      - 'Cargo.toml'
+      - '.github/pages/**'
       - '.github/workflows/docs.yml'
   workflow_dispatch:
 
@@ -26,20 +28,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-
-      - name: Install dependencies
-        working-directory: docs
-        run: npm ci
-
-      - name: Build
-        working-directory: docs
-        env:
-          GITHUB_ACTIONS: true
-        run: npm run build
+      - name: Assemble the redirect
+        run: |
+          mkdir -p _site
+          cp .github/pages/index.html _site/index.html
+          cp .github/pages/index.html _site/404.html
+          touch _site/.nojekyll
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
@@ -47,7 +41,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: docs/dist
+          path: _site
 
   deploy:
     needs: build
