@@ -1,20 +1,20 @@
 ---
-const base = import.meta.env.BASE_URL;
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
 ---
 
 <footer class="footer">
 	<div class="container">
 		<div class="footer-grid">
 			<div class="brand">
-				<a href={`${base}`} class="logo">
-					<img src={`${base}aicommit-logo.png`} alt="AICommit Logo" />
+				<a href={`${base}/`} class="logo">
+					<img src={`${base}/aicommit-logo.png`} alt="AICommit Logo" />
 					<span>AICommit</span>
 				</a>
 				<p>Making git history meaningful, one commit at a time.</p>
 			</div>
 			<div class="links">
 				<h4>Resources</h4>
-				<a href={`${base}wiki/`}>Wiki</a>
+				<a href={`${base}/wiki/`}>Wiki</a>
 				<a href="https://github.com/suenot/aicommit">GitHub</a>
 				<a href="https://crates.io/crates/aicommit">Crates.io</a>
 				<a href="https://marketplace.visualstudio.com/items?itemName=suenot.suenot-aicommit-vscode">VS Code Extension</a>

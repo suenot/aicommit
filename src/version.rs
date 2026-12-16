@@ -164,6 +164,7 @@ pub fn update_github_version(version: &str) -> Result<(), String> {
         .len() > 0;
 
     if tag_exists {
+        eprintln!("Tag v{} already exists; it was not moved.", version);
         return Ok(());
     }
 

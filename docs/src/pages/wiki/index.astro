@@ -9,7 +9,7 @@ const wikiEntries = await getCollection('wiki');
 
 // Group entries by category (first part of the slug)
 const categories = wikiEntries.reduce((acc, entry) => {
-    const parts = entry.slug.split('/');
+    const parts = entry.id.split('/');
     const category = parts.length > 1 ? parts[0] : 'General';
     if (!acc[category]) acc[category] = [];
     acc[category].push(entry);
@@ -33,8 +33,8 @@ const categories = wikiEntries.reduce((acc, entry) => {
                     <ul>
                         {entries.map(entry => (
                             <li>
-                                <a href={`${base}/wiki/${entry.slug}`}>
-                                    {entry.data.title || entry.slug.split('/').pop().replace('.md', '').replaceAll('-', ' ')}
+                                <a href={`${base}/wiki/${entry.id}`}>
+                                    {entry.data.title || entry.id.split('/').pop().replace('.md', '').replaceAll('-', ' ')}
                                 </a>
                             </li>
                         ))}

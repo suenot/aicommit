@@ -479,12 +479,10 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
         update_npm_version(&new_version).await?;
     }
 
-    // Update version on GitHub
-    if cli.version_github {
-        if new_version.is_empty() {
-            return Err("Error: --version-file must be specified when using --version-github".to_string());
-        }
-        update_github_version(&new_version)?;
+    // The release tag is created after the commit (below), so it points at the
+    // commit that contains the new version.
+    if cli.version_github && new_version.is_empty() {
+        return Err("Error: --version-file must be specified when using --version-github".to_string());
     }
 
     // Stage version changes if any version flags were used
@@ -575,6 +573,11 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
     }
 
     create_git_commit(&message)?;
+
+    // Tag the commit that carries the new version and push the tag.
+    if cli.version_github {
+        update_github_version(&new_version)?;
+    }
     println!("Commit successfully created.");
 
     // Pull changes if --pull flag is set

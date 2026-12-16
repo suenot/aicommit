@@ -28,11 +28,6 @@ function getBinaryPath() {
         throw new Error(`Unsupported platform (${platform}) or architecture (${arch})`);
     }
     
-    // Linux only supports x64
-    if (platform === 'linux' && arch !== 'x64') {
-        throw new Error('Linux builds are only available for x64 architecture');
-    }
-
     const binaryName = platform === 'win32' ? 'aicommit.exe' : 'aicommit';
     const binaryPath = path.join(__dirname, 'bin', `${platformKey}-${archKey}`, binaryName);
     

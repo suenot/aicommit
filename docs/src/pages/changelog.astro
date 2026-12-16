@@ -2,39 +2,44 @@
 import Layout from '../layouts/Layout.astro';
 import Navigation from '../components/Navigation.astro';
 import Footer from '../components/Footer.astro';
+import changelog from '../../../CHANGELOG.md?raw';
 
-const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+// Releases come from CHANGELOG.md at the repo root, so this page cannot drift from it.
+const escapeHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const inline = (s) => escapeHtml(s)
+    .replace(/\x60([^\x60]+)\x60/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\[([^\]]+)\]\((https?:[^)\s"'<>]+)\)/g, '<a href="$2">$1</a>');
 
-const releases = [
-    {
-        version: "0.1.142",
-        date: "2024-03-05",
-        highlights: [
-            "Introduced Simple Free Mode - automatic model rotation for free providers",
-            "Added model jail and blacklist system for improved reliability",
-            "Enhanced diff processing for massive files",
-            "Automatic upstream setup for new branches"
-        ]
-    },
-    {
-        version: "0.1.135",
-        date: "2024-02-15",
-        highlights: [
-            "Initial release of VS Code extension",
-            "Added support for LM Studio local server",
-            "Customizable token limits and temperature"
-        ]
-    },
-    {
-        version: "0.1.0",
-        date: "2024-01-10",
-        highlights: [
-            "Official v0.1 release",
-            "Support for OpenRouter and Ollama",
-            "Interactive and Watch modes implemented"
-        ]
+const releases = changelog.split(/^## /m).slice(1).map((block) => {
+    const [head, ...lines] = block.split('\n');
+    const m = head.match(/^\[([^\]]+)\](?:\s*-\s*(\S+))?/);
+    const groups = [];
+    const note = [];
+    let current = null;
+    for (const line of lines) {
+        const group = line.match(/^### (.+)/);
+        const item = line.match(/^- (.+)/);
+        if (group) {
+            current = { title: group[1].trim(), items: [] };
+            groups.push(current);
+        } else if (item) {
+            if (!current) { current = { title: '', items: [] }; groups.push(current); }
+            current.items.push(inline(item[1]));
+        } else if (/^\s{2,}\S/.test(line) && current && current.items.length) {
+            current.items[current.items.length - 1] += ' ' + inline(line.trim());
+        } else if (!current && line.trim() && !/^\[[^\]]+\]:/.test(line)) {
+            note.push(inline(line.trim()));
+        }
     }
-];
+    const version = m ? m[1] : head.trim();
+    return {
+        label: (/^\d/.test(version) ? 'v' : '') + version,
+        date: m && m[2] ? m[2] : '',
+        note: note.join(' '),
+        groups: groups.filter((g) => g.items.length),
+    };
+}).filter((r) => r.groups.length);
 ---
 
 <Layout title="Changelog - AICommit">
@@ -47,25 +52,29 @@ const releases = [
         </header>
 
         <section class="timeline">
-            {releases.map(release => (
+            {releases.map((release) => (
                 <div class="release-item">
                     <div class="meta">
-                        <span class="version">v{release.version}</span>
-                        <time>{release.date}</time>
+                        <span class="version">{release.label}</span>
+                        {release.date && <time datetime={release.date}>{release.date}</time>}
                     </div>
                     <div class="content">
-                        <ul>
-                            {release.highlights.map(item => (
-                                <li>{item}</li>
-                            ))}
-                        </ul>
+                        {release.note && <p class="note" set:html={release.note} />}
+                        {release.groups.map((group) => (
+                            <div class="group">
+                                {group.title && <h3>{group.title}</h3>}
+                                <ul>
+                                    {group.items.map((item) => <li set:html={item} />)}
+                                </ul>
+                            </div>
+                        ))}
                     </div>
                 </div>
             ))}
         </section>
 
         <div class="more-info">
-            <p>For a full list of all commits, please visit our <a href="https://github.com/suenot/aicommit/commits/main">GitHub Commits</a> page.</p>
+            <p>For a full list of all commits, please visit our <a href="https://github.com/suenot/aicommit/commits/master">GitHub Commits</a> page.</p>
         </div>
     </main>
     <Footer />
@@ -143,6 +152,32 @@ const releases = [
     .content li {
         margin-bottom: 0.75rem;
         line-height: 1.6;
+    }
+    .note {
+        margin: 0 0 1.25rem;
+        color: #64748b;
+        font-size: 0.9rem;
+    }
+    .group + .group {
+        margin-top: 1.5rem;
+    }
+    .group h3 {
+        margin: 0 0 0.75rem;
+        font-size: 0.8rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: rgb(var(--accent-light));
+    }
+    .content code {
+        font-size: 0.875em;
+        padding: 0.1em 0.35em;
+        border-radius: 0.35em;
+        background: rgba(255, 255, 255, 0.06);
+        color: #e2e8f0;
+    }
+    .content a {
+        color: white;
     }
     .content li::marker {
         color: rgb(var(--accent-light));

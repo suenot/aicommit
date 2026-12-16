@@ -9,3 +9,9 @@ my/
 docs/node_modules/
 docs/dist/
 docs/.astro/
+
+# Release build output (CI lays out npm binaries under bin/<platform>-<arch>/)
+/dist/
+/pkg/
+/bin/*-*/
+/bin/aicommit-*
