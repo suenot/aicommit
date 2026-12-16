@@ -4,6 +4,10 @@ All notable changes to aicommit are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+
+- `--by-file` makes one commit per staged file, each with its own message. A rename is one commit with both paths; only staged content is committed, so unstaged edits stay in the working tree; the repository's hooks run for every commit. It works with `--add`, `--pull` and `--push`.
+
 ### Fixed
 
 - Every git call runs git directly instead of through `sh -c`, so aicommit no longer needs a POSIX shell on PATH. On Windows it works without Git Bash's tools on PATH; CI now checks this on every platform with an end-to-end run against a mock API.

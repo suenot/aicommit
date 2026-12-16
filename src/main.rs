@@ -23,6 +23,7 @@ mod settings;
 mod interactive;
 mod clipboard;
 mod last_message;
+mod split;
 
 // Use declarations from our modules
 use types::*;
@@ -206,6 +207,7 @@ async fn main() -> Result<(), String> {
             println!("  -c, --clipboard       Copy the message to the clipboard instead of committing");
             println!("  --amend               Write a new message for the last commit (git commit --amend)");
             println!("  --last                Print the last generated message (with --clipboard: copy it)");
+            println!("  --by-file             Commit each changed file separately, each with its own message");
             println!("  --pull                Pull from origin after the commit, before any push");
             println!("  --push                Automatically push changes after commit");
             println!("  --push-all            Push changes to all configured remotes");
@@ -264,6 +266,7 @@ async fn main() -> Result<(), String> {
             println!("  aicommit -g 3");
             println!("  aicommit --amend -g");
             println!("  aicommit --clipboard");
+            println!("  aicommit --add --by-file");
             println!("  aicommit --gitmoji --why");
             println!("  aicommit --locale=ru --one-line");
             println!("  aicommit --provider=ollama --model=qwen3");

@@ -161,6 +161,26 @@ def main():
         check(NAMES[0] not in git("ls-files", "-z", cwd=repo).split("\0"), "--add commits a deleted file")
         check(git("status", "--porcelain", cwd=repo) == "", "--add from a subdirectory stages the whole repository")
 
+        # --by-file: a commit per file, a rename is one commit, unstaged edits stay.
+        count = int(git("rev-list", "--count", "HEAD", cwd=repo))
+        (repo / "added.txt").write_text("added\n", encoding="utf-8")
+        (repo / NAMES[3]).write_text("staged\n", encoding="utf-8")
+        git("add", "added.txt", NAMES[3], cwd=repo)
+        (repo / NAMES[3]).write_text("staged\nunstaged\n", encoding="utf-8")
+        git("mv", NAMES[4], "renamed.txt", cwd=repo)
+        git("rm", "-q", NAMES[2], cwd=repo)
+        aicommit("--by-file", cwd=repo / "sub")
+        check(int(git("rev-list", "--count", "HEAD", cwd=repo)) == count + 4, "--by-file makes one commit per file")
+        changes = [git("diff-tree", "-r", "-M", "--no-commit-id", "--name-status", f"HEAD~{k}", cwd=repo).splitlines()
+                   for k in range(4)]
+        check(all(len(c) == 1 for c in changes)
+              and sorted(c[0].split("\t")[0] for c in changes) == ["A", "D", "M", "R100"],
+              "--by-file commits each file, and a rename, on its own")
+        check(git("show", f"HEAD:{NAMES[3]}", cwd=repo) == "staged", "--by-file commits the staged content")
+        check(git("diff", "--name-only", cwd=repo) == NAMES[3] and git("diff", "--cached", "--name-only", cwd=repo) == "",
+              "--by-file leaves unstaged edits in the working tree")
+        git("commit", "-qam", "unstaged edit", cwd=repo)
+
         # stdout holds only the message: scripts and the prepare-commit-msg hook read it.
         (repo / "local.txt").write_text("local, hook\n", encoding="utf-8")
         check(aicommit("--dry-run", cwd=repo).splitlines() == [MESSAGE], "--dry-run prints only the message")

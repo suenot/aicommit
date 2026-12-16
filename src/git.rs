@@ -353,6 +353,20 @@ pub async fn watch_and_commit(config: &Config, cli: &Cli) -> Result<(), String> 
 }
 
 // From: 030_function_get_git_diff.rs
+/// --add: stages everything, new, changed and deleted files in the whole
+/// repository, also when aicommit runs in a subdirectory.
+pub fn stage_all() -> Result<(), String> {
+    let add_output = Command::new("git")
+        .args(["add", "-A"])
+        .output()
+        .map_err(|e| format!("Failed to execute git add: {}", e))?;
+
+    if !add_output.status.success() {
+        return Err(String::from_utf8_lossy(&add_output.stderr).to_string());
+    }
+    Ok(())
+}
+
 pub fn get_git_diff(cli: &Cli) -> Result<String, String> {
     // First check if current directory is a git repository
     let is_git_repo = Command::new("git")
@@ -365,17 +379,8 @@ pub fn get_git_diff(cli: &Cli) -> Result<String, String> {
         return Err("Current directory is not a git repository".to_string());
     }
 
-    // --add stages everything: new, changed and deleted files in the whole
-    // repository, also when aicommit runs in a subdirectory.
     if cli.add {
-        let add_output = Command::new("git")
-            .args(["add", "-A"])
-            .output()
-            .map_err(|e| format!("Failed to execute git add: {}", e))?;
-
-        if !add_output.status.success() {
-            return Err(String::from_utf8_lossy(&add_output.stderr).to_string());
-        }
+        stage_all()?;
     }
 
     if cli.amend {
@@ -554,6 +559,10 @@ fn remotes_containing_head() -> Vec<String> {
 
 // From: 034_function_run_commit.rs
 pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
+    if cli.by_file {
+        return crate::split::run_by_file(config, cli).await;
+    }
+
     // Before any version bump or staging, so a run that cannot ask leaves nothing behind.
     if cli.generate.is_some() {
         crate::interactive::require_terminal()?;

@@ -274,6 +274,13 @@ pub struct Cli {
     #[arg(long = "last", conflicts_with_all = ["generate", "dry_run", "amend", "add", "watch", "github_action"])]
     pub last: bool,
 
+    /// Commit each changed file separately, each with its own message
+    #[arg(
+        long = "by-file",
+        conflicts_with_all = ["generate", "dry_run", "clipboard", "amend", "last", "watch", "github_action", "msg", "input_diff", "stdin", "version_file", "version_iterate", "version_cargo", "version_npm", "version_github"]
+    )]
+    pub by_file: bool,
+
     /// Analyze commits from GitHub event and suggest improved messages
     #[arg(long = "analyze-commits")]
     pub analyze_commits: bool,

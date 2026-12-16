@@ -75,11 +75,12 @@ The standard execution mode generates a commit message using the active provider
 
 **Syntax**:
 ```bash
-aicommit [--add] [--pull] [--push] [--verbose]
+aicommit [--add] [--by-file] [--pull] [--push] [--verbose]
 ```
 
 **Parameters**:
 - `--add`: Automatically stage all changes before committing
+- `--by-file`: Commit each changed file separately, each with its own message
 - `--pull`: Pull from origin after the commit, before any push
 - `--push`: Push changes to remote after committing
 - `--verbose`: Display detailed information about the process
@@ -94,6 +95,8 @@ aicommit [--add] [--pull] [--push] [--verbose]
 - Updates configuration state when using version management flags
 
 When no flags are provided, aicommit operates on already-staged changes only. With `--add`, it stages all changes (new, changed and deleted files) before committing. The `--pull` and `--push` flags enable automatic synchronization with the remote repository, including automatic upstream branch setup for new branches.
+
+With `--by-file`, each staged file becomes its own commit with its own message; a rename is one commit with both paths. Only staged content is committed, so unstaged edits stay in the working tree. Files matched by `.aicommitignore` get a plain message such as "Update path" instead of one from the model. Pull and push run once, after the last commit. If a message cannot be generated, the commits made so far stay and the remaining files stay staged. `--by-file` cannot be combined with `--generate`, `--dry-run`, `--clipboard`, `--amend`, `--watch` or the version flags.
 
 **Section sources**
 - [main.rs](file://src/main.rs#L100-L105)
