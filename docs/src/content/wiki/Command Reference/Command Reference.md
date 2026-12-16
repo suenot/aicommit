@@ -80,7 +80,7 @@ aicommit [--add] [--pull] [--push] [--verbose]
 
 **Parameters**:
 - `--add`: Automatically stage all changes before committing
-- `--pull`: Pull changes from remote before committing
+- `--pull`: Pull from origin after the commit, before any push
 - `--push`: Push changes to remote after committing
 - `--verbose`: Display detailed information about the process
 

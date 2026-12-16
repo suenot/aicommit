@@ -115,7 +115,7 @@ pub struct Cli {
     #[arg(long = "dry-run")]
     pub dry_run: bool,
 
-    /// Pull changes before commit
+    /// Pull from origin after the commit, before any push
     #[arg(long = "pull")]
     pub pull: bool,
 

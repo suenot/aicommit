@@ -125,7 +125,7 @@ Additional common patterns include automatic pushing after commit:
 aicommit --add --push
 ```
 
-Or pulling before committing to ensure synchronization with the remote repository:
+Or pulling after the commit and before the push, so the push is not rejected when the remote has new commits:
 
 ```bash
 aicommit --add --pull --push

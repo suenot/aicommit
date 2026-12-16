@@ -694,148 +694,164 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
         println!("Commit successfully created.");
     }
 
-    // Pull changes if --pull flag is set
+    sync_remotes(cli)
+}
+
+/// --pull, then --push or --push-all, after a commit.
+pub fn sync_remotes(cli: &Cli) -> Result<(), String> {
     if cli.pull {
-        // Проверяем, имеет ли текущая ветка upstream
+        pull_changes()?;
+    }
+    if cli.push || cli.push_all {
+        push_changes(cli)?;
+    }
+    Ok(())
+}
+
+/// Pulls the current branch, setting its upstream when the branch exists on
+/// origin. A branch that is not on origin yet has nothing to pull: the step is
+/// skipped and a push can still follow.
+fn pull_changes() -> Result<(), String> {
+    // Проверяем, имеет ли текущая ветка upstream
+    let check_upstream = Command::new("git")
+        .args(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])
+        .output()
+        .map_err(|e| format!("Failed to check upstream branch: {}", e))?;
+
+    let has_upstream = check_upstream.status.success()
+        && !String::from_utf8_lossy(&check_upstream.stdout).trim().is_empty();
+
+    // Получаем имя текущей ветки
+    let branch_output = Command::new("git")
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .output()
+        .map_err(|e| format!("Failed to get current branch name: {}", e))?;
+
+    let branch_name = String::from_utf8_lossy(&branch_output.stdout).trim().to_string();
+
+    if !has_upstream {
+        // Проверяем существование удаленной ветки
+        let remote_branch_check = Command::new("git")
+            .args(["ls-remote", "--heads", "origin"])
+            .arg(format!("refs/heads/{}", branch_name))
+            .output()
+            .map_err(|e| format!("Failed to check remote branch: {}", e))?;
+
+        let remote_branch_exists = remote_branch_check.status.success()
+            && !String::from_utf8_lossy(&remote_branch_check.stdout).trim().is_empty();
+
+        if remote_branch_exists {
+            // Настраиваем upstream для существующей удаленной ветки
+            let remote_url_info = get_remote_https_url("origin")
+                .map(|url| format!(" ({})", url))
+                .unwrap_or_default();
+            println!("Setting upstream for branch '{}' to 'origin/{}'{}", branch_name, branch_name, remote_url_info);
+            let set_upstream = Command::new("git")
+                .arg("branch")
+                .arg(format!("--set-upstream-to=origin/{}", branch_name))
+                .arg(&branch_name)
+                .output()
+                .map_err(|e| format!("Failed to set upstream: {}", e))?;
+
+            if !set_upstream.status.success() {
+                return Err(String::from_utf8_lossy(&set_upstream.stderr).to_string());
+            }
+        } else {
+            // Если удаленная ветка не существует, пропускаем pull
+            println!("Skipping pull: remote branch 'origin/{}' does not exist yet", branch_name);
+            return Ok(());
+        }
+    }
+
+    let pull_output = Command::new("git")
+        .args(["pull", "--no-rebase", "--no-edit"])
+        .output()
+        .map_err(|e| format!("Failed to execute git pull: {}", e))?;
+
+    if !pull_output.status.success() {
+        let error_msg = String::from_utf8_lossy(&pull_output.stderr);
+        if error_msg.contains("Automatic merge failed") {
+            return Err("Automatic merge failed. Please resolve conflicts manually.".to_string());
+        }
+
+        return Err(format!("Failed to pull changes: {}", error_msg));
+    }
+
+    println!("Successfully pulled changes.");
+    Ok(())
+}
+
+/// Pushes the current branch to origin (setting the upstream when it has none),
+/// or to every remote with --push-all.
+fn push_changes(cli: &Cli) -> Result<(), String> {
+    // Получаем имя текущей ветки
+    let branch_output = Command::new("git")
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .output()
+        .map_err(|e| format!("Failed to get current branch name: {}", e))?;
+
+    let branch_name = String::from_utf8_lossy(&branch_output.stdout).trim().to_string();
+
+    // Determine which remotes to push to
+    let remotes: Vec<String> = if cli.push_all {
+        let remotes_output = Command::new("git")
+            .arg("remote")
+            .output()
+            .map_err(|e| format!("Failed to list git remotes: {}", e))?;
+
+        let remotes_str = String::from_utf8_lossy(&remotes_output.stdout).trim().to_string();
+        if remotes_str.is_empty() {
+            return Err("No remotes configured. Add a remote first with `git remote add`.".to_string());
+        }
+        remotes_str.lines().map(|s| s.to_string()).collect()
+    } else {
+        vec!["origin".to_string()]
+    };
+
+    for remote in &remotes {
+        // Проверяем, имеет ли текущая ветка upstream для данного remote
         let check_upstream = Command::new("git")
             .args(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])
             .output()
             .map_err(|e| format!("Failed to check upstream branch: {}", e))?;
 
-        let has_upstream = check_upstream.status.success()
-            && !String::from_utf8_lossy(&check_upstream.stdout).trim().is_empty();
+        let has_upstream_for_remote = check_upstream.status.success()
+            && String::from_utf8_lossy(&check_upstream.stdout).trim() == format!("{}/{}", remote, branch_name);
 
-        // Получаем имя текущей ветки
-        let branch_output = Command::new("git")
-            .args(["rev-parse", "--abbrev-ref", "HEAD"])
-            .output()
-            .map_err(|e| format!("Failed to get current branch name: {}", e))?;
+        let remote_url_info = get_remote_https_url(remote)
+            .map(|url| format!(" ({})", url))
+            .unwrap_or_default();
 
-        let branch_name = String::from_utf8_lossy(&branch_output.stdout).trim().to_string();
-
-        if !has_upstream {
-            // Проверяем существование удаленной ветки
-            let remote_branch_check = Command::new("git")
-                .args(["ls-remote", "--heads", "origin"])
-                .arg(format!("refs/heads/{}", branch_name))
-                .output()
-                .map_err(|e| format!("Failed to check remote branch: {}", e))?;
-
-            let remote_branch_exists = remote_branch_check.status.success()
-                && !String::from_utf8_lossy(&remote_branch_check.stdout).trim().is_empty();
-
-            if remote_branch_exists {
-                // Настраиваем upstream для существующей удаленной ветки
-                let remote_url_info = get_remote_https_url("origin")
-                    .map(|url| format!(" ({})", url))
-                    .unwrap_or_default();
-                println!("Setting upstream for branch '{}' to 'origin/{}'{}", branch_name, branch_name, remote_url_info);
-                let set_upstream = Command::new("git")
-                    .arg("branch")
-                    .arg(format!("--set-upstream-to=origin/{}", branch_name))
-                    .arg(&branch_name)
-                    .output()
-                    .map_err(|e| format!("Failed to set upstream: {}", e))?;
-
-                if !set_upstream.status.success() {
-                    return Err(String::from_utf8_lossy(&set_upstream.stderr).to_string());
-                }
-            } else {
-                // Если удаленная ветка не существует, пропускаем pull
-                println!("Skipping pull: remote branch 'origin/{}' does not exist yet", branch_name);
-                return Ok(());
-            }
-        }
-
-        let pull_output = Command::new("git")
-            .args(["pull", "--no-rebase", "--no-edit"])
-            .output()
-            .map_err(|e| format!("Failed to execute git pull: {}", e))?;
-
-        if !pull_output.status.success() {
-            let error_msg = String::from_utf8_lossy(&pull_output.stderr);
-            if error_msg.contains("Automatic merge failed") {
-                return Err("Automatic merge failed. Please resolve conflicts manually.".to_string());
-            }
-
-            return Err(format!("Failed to pull changes: {}", error_msg));
-        }
-
-        println!("Successfully pulled changes.");
-    }
-
-    // Push changes if --push or --push-all flag is set
-    if cli.push || cli.push_all {
-        // Получаем имя текущей ветки
-        let branch_output = Command::new("git")
-            .args(["rev-parse", "--abbrev-ref", "HEAD"])
-            .output()
-            .map_err(|e| format!("Failed to get current branch name: {}", e))?;
-
-        let branch_name = String::from_utf8_lossy(&branch_output.stdout).trim().to_string();
-
-        // Determine which remotes to push to
-        let remotes: Vec<String> = if cli.push_all {
-            let remotes_output = Command::new("git")
-                .arg("remote")
-                .output()
-                .map_err(|e| format!("Failed to list git remotes: {}", e))?;
-
-            let remotes_str = String::from_utf8_lossy(&remotes_output.stdout).trim().to_string();
-            if remotes_str.is_empty() {
-                return Err("No remotes configured. Add a remote first with `git remote add`.".to_string());
-            }
-            remotes_str.lines().map(|s| s.to_string()).collect()
+        let push_args: Vec<&str> = if has_upstream_for_remote || remotes.len() > 1 {
+            // For multi-remote or when upstream exists, push explicitly to the remote
+            vec!["push", remote.as_str(), branch_name.as_str()]
         } else {
-            vec!["origin".to_string()]
+            // Single remote without upstream — set it up
+            println!("Setting upstream for branch '{}' to '{}/{}'{}", branch_name, remote, branch_name, remote_url_info);
+            vec!["push", "--set-upstream", remote.as_str(), branch_name.as_str()]
         };
 
-        for remote in &remotes {
-            // Проверяем, имеет ли текущая ветка upstream для данного remote
-            let check_upstream = Command::new("git")
-                .args(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])
-                .output()
-                .map_err(|e| format!("Failed to check upstream branch: {}", e))?;
+        let push_output = Command::new("git")
+            .args(&push_args)
+            .output()
+            .map_err(|e| format!("Failed to execute git push to {}: {}", remote, e))?;
 
-            let has_upstream_for_remote = check_upstream.status.success()
-                && String::from_utf8_lossy(&check_upstream.stdout).trim() == format!("{}/{}", remote, branch_name);
-
-            let remote_url_info = get_remote_https_url(remote)
-                .map(|url| format!(" ({})", url))
-                .unwrap_or_default();
-
-            let push_args: Vec<&str> = if has_upstream_for_remote || remotes.len() > 1 {
-                // For multi-remote or when upstream exists, push explicitly to the remote
-                vec!["push", remote.as_str(), branch_name.as_str()]
-            } else {
-                // Single remote without upstream — set it up
-                println!("Setting upstream for branch '{}' to '{}/{}'{}", branch_name, remote, branch_name, remote_url_info);
-                vec!["push", "--set-upstream", remote.as_str(), branch_name.as_str()]
-            };
-
-            let push_output = Command::new("git")
-                .args(&push_args)
-                .output()
-                .map_err(|e| format!("Failed to execute git push to {}: {}", remote, e))?;
-
-            if !push_output.status.success() {
-                let stderr = String::from_utf8_lossy(&push_output.stderr).to_string();
-                eprintln!("Failed to push to {}{}: {}", remote, remote_url_info, stderr.trim());
-                if !cli.push_all {
-                    return Err(stderr);
-                }
-                // For --push-all, continue to next remote even if one fails
-                continue;
+        if !push_output.status.success() {
+            let stderr = String::from_utf8_lossy(&push_output.stderr).to_string();
+            eprintln!("Failed to push to {}{}: {}", remote, remote_url_info, stderr.trim());
+            if !cli.push_all {
+                return Err(stderr);
             }
-
-            println!("Changes successfully pushed to {}/{}{}.", remote, branch_name, remote_url_info);
+            // For --push-all, continue to next remote even if one fails
+            continue;
         }
 
-        if cli.push_all {
-            println!("Push to all remotes completed ({} remote(s)).", remotes.len());
-        }
+        println!("Changes successfully pushed to {}/{}{}.", remote, branch_name, remote_url_info);
     }
 
+    if cli.push_all {
+        println!("Push to all remotes completed ({} remote(s)).", remotes.len());
+    }
     Ok(())
 }
 

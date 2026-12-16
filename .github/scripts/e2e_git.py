@@ -137,6 +137,15 @@ def main():
         check((repo / "from-other.txt").exists(), "remote commit pulled")
         check(git("rev-parse", "origin/main", cwd=repo) == git("rev-parse", "HEAD", cwd=repo), "merge pushed")
 
+        # --pull --push on a branch that is not on origin yet: no pull, still a push.
+        git("switch", "-q", "-c", "new-branch", cwd=repo)
+        (repo / "branch.txt").write_text("branch\n", encoding="utf-8")
+        aicommit("--add", "--pull", "--push", cwd=repo)
+        check(git("ls-remote", "origin", "refs/heads/new-branch", cwd=repo).startswith(git("rev-parse", "HEAD", cwd=repo)),
+              "--pull --push pushes a new branch")
+        git("switch", "-q", "main", cwd=repo)
+        git("merge", "-q", "--ff-only", "new-branch", cwd=repo)
+
         # --amend: the last commit is replaced, not added to.
         count = git("rev-list", "--count", "HEAD", cwd=repo)
         (repo / "local.txt").write_text("local, amended\n", encoding="utf-8")

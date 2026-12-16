@@ -206,7 +206,7 @@ async fn main() -> Result<(), String> {
             println!("  -c, --clipboard       Copy the message to the clipboard instead of committing");
             println!("  --amend               Write a new message for the last commit (git commit --amend)");
             println!("  --last                Print the last generated message (with --clipboard: copy it)");
-            println!("  --pull                Pull changes before commit");
+            println!("  --pull                Pull from origin after the commit, before any push");
             println!("  --push                Automatically push changes after commit");
             println!("  --push-all            Push changes to all configured remotes");
             println!("  --help                Display this help message");

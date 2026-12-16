@@ -579,7 +579,7 @@ aicommit --add
 # Stage all changes, commit, and push (automatically sets up upstream if needed)
 aicommit --add --push
 
-# Stage all changes, pull before commit, and push after (automatically sets up upstream if needed)
+# Stage all changes, commit, pull, then push (automatically sets up upstream if needed)
 aicommit --add --pull --push
 
 # Stage all changes, commit, and push to ALL configured remotes (github, gitlab, etc.)
