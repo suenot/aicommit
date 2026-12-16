@@ -13,9 +13,9 @@
 3. [Initializing a Git Repository and Making Changes](#initializing-a-git-repository-and-making-changes)
 4. [Generating Your First Commit Message](#generating-your-first-commit-message)
 5. [Understanding the Default Configuration Process](#understanding-the-default-configuration-process)
-6. [Using Interactive Mode with --dry-run](#using-interactive-mode-with---dry-run)
-7. [Adding a Provider with --add-provider](#adding-a-provider-with---add-provider)
-8. [Version Incrementation with --version-patch](#version-incrementation-with---version-patch)
+6. [Using Interactive Mode with --dry-run](#using-interactive-mode-with-dry-run)
+7. [Adding a Provider with --add-provider](#adding-a-provider-with-add-provider)
+8. [Version Incrementation with --version-iterate](#version-incrementation-with-version-iterate)
 9. [Conclusion](#conclusion)
 
 ## Introduction
@@ -173,7 +173,7 @@ This flexibility allows users to start with zero-configuration and gradually exp
 **Section sources**
 - [readme.md](file://readme.md#L270-L290)
 
-## Version Incrementation with --version-patch
+## Version Incrementation with --version-iterate
 `aicommit` includes built-in version management capabilities that simplify release workflows. You can automatically increment version numbers and synchronize them across multiple files.
 
 ```bash
@@ -191,7 +191,7 @@ This command sequence:
 4. Generates a commit message for the version change
 
 The version incrementation follows semantic versioning principles:
-- `--version-iterate` increments the patch version by default
+- `--version-iterate` adds 1 to the last number of the version (the patch number in MAJOR.MINOR.PATCH); there are no flags for minor or major bumps
 - The change is applied to all specified files (version file, Cargo.toml, package.json, etc.)
 - A git commit is created with an appropriate message
 

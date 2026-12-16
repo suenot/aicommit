@@ -20,7 +20,7 @@
 
 The aicommit CLI tool provides comprehensive configuration management through various commands that interact with the JSON configuration file located at `~/.aicommit.json`. These commands enable users to set up AI providers, manage credentials, and modify global settings for generating git commit messages using Large Language Models (LLMs). The implementation leverages serde for serialization/deserialization and clap for argument parsing, ensuring robust and type-safe configuration handling.
 
-The configuration system supports multiple LLM providers including OpenRouter, Ollama, and OpenAI-compatible endpoints, allowing flexibility in how users integrate AI-powered commit message generation into their development workflow. Through commands like `--add-provider`, `--list-providers`, `--configure`, and `--reset-config`, users can easily manage their provider configurations and switch between different AI services based on their needs.
+The configuration system supports multiple LLM providers including OpenRouter, Ollama, and OpenAI-compatible endpoints, allowing flexibility in how users integrate AI-powered commit message generation into their development workflow. Through `--add-provider`, `--list`, `--set` and `--config`, users can manage their provider configurations and switch between different AI services based on their needs. There is no reset command: to start over, delete `~/.aicommit.json`.
 
 This documentation details how these configuration-related CLI commands work, how they interact with the JSON configuration file, and provides guidance on best practices for setup, security, and troubleshooting common issues.
 

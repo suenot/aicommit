@@ -90,13 +90,8 @@ Start([Start]) --> ParseArgs["Parse Command Line Arguments"]
 ParseArgs --> CheckVersionFile{"Version file specified?"}
 CheckVersionFile --> |No| Error["Return error: version-file required"]
 CheckVersionFile --> |Yes| ReadVersion["Read current version from file"]
-ReadVersion --> Increment{"Determine increment type"}
-Increment --> |--version-patch| Patch["Increment patch number"]
-Increment --> |--version-minor| Minor["Increment minor number"]
-Increment --> |--version-major| Major["Increment major number"]
-Patch --> UpdateFiles
-Minor --> UpdateFiles
-Major --> UpdateFiles
+ReadVersion --> Increment["--version-iterate: add 1 to the last number"]
+Increment --> UpdateFiles
 UpdateFiles["Propagate new version to targets"] --> End([End])
 ```
 
