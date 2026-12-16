@@ -1,43 +1,38 @@
-# Astro Starter Kit: Minimal
+# aicommit website
+
+Source of https://aicommit.suenot.com: the home page, the docs and the changelog of the aicommit CLI. Built with [Astro](https://astro.build).
+
+## Run it
 
 ```sh
-npm create astro@latest -- --template minimal
+cd docs
+npm ci
+npm run dev      # http://localhost:4321
+npm run build    # static site in docs/dist
+npm run preview  # serve docs/dist
 ```
 
-> 🧑‍🚀 **Seasoned astronaut?** Delete this file. Have fun!
+## Where things are
 
-## 🚀 Project Structure
+| Path | What |
+|---|---|
+| `src/pages/index.astro` | Home page |
+| `src/pages/wiki/` | Docs index and pages; the text is in `src/content/wiki/` |
+| `src/pages/changelog.astro` | Changelog, read from the repository's `CHANGELOG.md` |
+| `src/lib/wiki.ts` | Docs groups, order and titles |
+| `src/lib/remark-wiki.mjs` | Turns source-file references into GitHub links and folds source lists |
+| `src/lib/meta.ts` | Versions shown in the footer: the CLI version from `Cargo.toml`, the site version from `package.json` |
+| `src/styles/global.css` | Design tokens, light and dark |
+| `public/` | Logo, icons, Open Graph image |
+| `DESIGN.md` | Design tokens and the copy record |
+| `CHANGELOG.md` | Site changes |
 
-Inside of your Astro project, you'll see the following folders and files:
+## Deploy
 
-```text
-/
-├── public/
-├── src/
-│   └── pages/
-│       └── index.astro
-└── package.json
-```
+Vercel builds the site from `vercel.json` in the repository root on every push to `master` that touches `docs/`, `CHANGELOG.md`, `Cargo.toml` or `vercel.json`; other commits are skipped. Pull requests get preview deployments.
 
-Astro looks for `.astro` or `.md` files in the `src/pages/` directory. Each page is exposed as a route based on its file name.
+GitHub Pages serves only a redirect (`.github/pages/index.html`), so old `https://suenot.github.io/aicommit/...` links open the same page on the new site.
 
-There's nothing special about `src/components/`, but that's where we like to put any Astro/React/Vue/Svelte/Preact components.
+## Releases
 
-Any static assets, like images, can be placed in the `public/` directory.
-
-## 🧞 Commands
-
-All commands are run from the root of the project, from a terminal:
-
-| Command                   | Action                                           |
-| :------------------------ | :----------------------------------------------- |
-| `npm install`             | Installs dependencies                            |
-| `npm run dev`             | Starts local dev server at `localhost:4321`      |
-| `npm run build`           | Build your production site to `./dist/`          |
-| `npm run preview`         | Preview your build locally, before deploying     |
-| `npm run astro ...`       | Run CLI commands like `astro add`, `astro check` |
-| `npm run astro -- --help` | Get help using the Astro CLI                     |
-
-## 👀 Want to learn more?
-
-Feel free to check [our documentation](https://docs.astro.build) or jump into our [Discord server](https://astro.build/chat).
+Bump `version` in `package.json`, add the entry to `CHANGELOG.md` and tag `site-vX.Y.Z`.

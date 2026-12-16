@@ -1,27 +1,211 @@
 ---
-import Layout from '../layouts/Layout.astro';
-import Navigation from '../components/Navigation.astro';
-import Hero from '../components/Hero.astro';
-import Features from '../components/Features.astro';
-import Installation from '../components/Installation.astro';
-import Usage from '../components/Usage.astro';
-import Footer from '../components/Footer.astro';
----
+import Base from '../layouts/Base.astro';
+import Command from '../components/Command.astro';
+import Demo from '../components/Demo.astro';
+import { cliVersion, repo } from '../lib/meta';
 
-<Layout title="AICommit - Smart Git Commit Messages with AI">
-	<Navigation />
-	<main>
-		<Hero />
-		<Features />
-		<Usage />
-		<Installation />
-	</main>
-	<Footer />
-</Layout>
+const providers = [
+  { name: 'Simple Free', need: 'A free OpenRouter key', where: 'The best free OpenRouter model that answers; models that fail are skipped for a while', cost: 'Free' },
+  { name: 'Ollama', need: 'Ollama running on your machine', where: 'Nowhere: it stays on your machine', cost: 'Free' },
+  { name: 'OpenRouter', need: 'An OpenRouter key', where: 'The model you pick', cost: 'Per request' },
+  { name: 'OpenAI-compatible', need: 'A URL and a key', where: 'The server you point it at: LM Studio, LocalAI, Azure OpenAI, LiteLLM and others', cost: 'Depends on the server' },
+  { name: 'Claude Code, OpenCode', need: 'The CLI installed and signed in', where: 'That CLI and its provider', cost: 'Your plan' },
+];
+
+const style = [
+  { flag: '--locale=ru', text: 'Writes the message in another language.' },
+  { flag: '--gitmoji', text: 'Starts the message with a gitmoji.' },
+  { flag: '--why', text: 'Says why the change was made, not only what changed.' },
+  { flag: '--one-line', text: 'Keeps the message to the subject line.' },
+  { flag: '--per-file', text: 'Adds a body with one line per changed file.' },
+  { flag: '--max-length=50', text: 'Sets a shorter subject; a longer one is cut at a word boundary.' },
+  { flag: "--template='$issue_id: $msg'", text: 'Adds the issue id from the branch name: on feature/ABC-42-login the message becomes "ABC-42: feat: add login form".' },
+  { flag: "--prompt='...'", text: 'Gives the model extra instructions.' },
+];
+
+const review = [
+  { flag: '--generate=3', text: 'Shows three messages. Commit one, edit it in $EDITOR, ask for new ones, or add context and ask again.' },
+  { flag: '--dry-run', text: 'Prints the message and commits nothing.' },
+  { flag: '--clipboard', text: 'Copies the message instead of committing.' },
+  { flag: '--amend', text: 'Writes a new message for the last commit.' },
+  { flag: '--last', text: 'Prints the last message, for example after a pre-commit hook rejected the commit.' },
+];
+
+const handover = [
+  { flag: '--add', text: 'Stages every change first.' },
+  { flag: '--pull --push', text: 'Pulls and pushes after the commit. A branch that is not on origin yet is pushed with its upstream set.' },
+  { flag: '--by-feature', text: 'Groups the staged files by change and makes one commit per group.' },
+  { flag: '--by-file', text: 'Makes one commit per file, each with its own message.' },
+  { flag: '--watch --wait-for-edit=30s', text: 'Watches the working tree and commits a file once it has not changed for 30 seconds.' },
+  { flag: '--version-file=VERSION --version-iterate --version-cargo', text: 'Raises the version in the file and in Cargo.toml and commits them with the change. npm, Python, Gradle, Maven and Helm work the same way.' },
+];
+
+const action = `- uses: suenot/aicommit@v${cliVersion}
+  with:
+    api_key: \${{ secrets.OPENROUTER_API_KEY }}`;
+---
+<Base>
+  <section class="hero wrap" aria-labelledby="hero-title">
+    <div class="hero-text">
+      <h1 id="hero-title">Commit messages written from your staged diff</h1>
+      <p class="lede">Run aicommit after <code>git add</code>. It turns the staged diff into a short Conventional Commits message and commits it. Use free OpenRouter models, Ollama on your own machine, any OpenAI-compatible API, Claude Code or OpenCode.</p>
+      <Command cmd="npm install -g @suenot/aicommit" />
+      <p class="hero-links"><a href="#install">Other ways to install</a><a href="/wiki/">Read the docs</a></p>
+    </div>
+    <Demo />
+  </section>
+
+  <div class="wrap sections">
+    <section class="sec" id="install" aria-labelledby="install-title">
+      <h2 id="install-title">Install</h2>
+      <div class="body">
+        <ul class="cmds">
+          <li><Command cmd="npm install -g @suenot/aicommit" /></li>
+          <li><Command cmd="cargo install aicommit" /></li>
+          <li><Command cmd="brew install suenot/tap/aicommit" /></li>
+        </ul>
+        <p>Or download a binary for Linux, macOS or Windows (x86_64 and ARM64), a .deb or an .rpm from <a href={`${repo}/releases/latest`}>GitHub Releases</a>.</p>
+      </div>
+    </section>
+
+    <section class="sec" aria-labelledby="setup-title">
+      <h2 id="setup-title">Set up a repository</h2>
+      <div class="body">
+        <ol class="steps">
+          <li>
+            <Command cmd="aicommit --init" />
+            <p>Asks only about what is missing: a provider, a .gitignore, the commit hook and message options. Safe to run again.</p>
+          </li>
+          <li>
+            <Command cmd="git add ." />
+            <p>Stage what goes into the commit.</p>
+          </li>
+          <li>
+            <Command cmd="aicommit" />
+            <p>Writes the message and commits. <code>aicommit --add</code> does steps 2 and 3 at once.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="sec" aria-labelledby="providers-title">
+      <h2 id="providers-title">Choose where your diff goes</h2>
+      <div class="body">
+        <p>The diff goes to the model you choose, and nowhere else. Pick a provider in <code>aicommit --init</code>, or for one run with <code>--provider</code>, <code>--model</code> and <code>--api-key</code>.</p>
+        <div class="table">
+          <table>
+            <thead>
+              <tr><th scope="col">Provider</th><th scope="col">What you need</th><th scope="col">Where the diff goes</th><th scope="col">Cost</th></tr>
+            </thead>
+            <tbody>
+              {providers.map((p) => (
+                <tr><th scope="row">{p.name}</th><td>{p.need}</td><td>{p.where}</td><td>{p.cost}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p class="more"><a href="/wiki/provider-configuration/provider-comparison/">Compare providers in detail</a></p>
+      </div>
+    </section>
+
+    <section class="sec" aria-labelledby="style-title">
+      <h2 id="style-title">Written the way your team commits</h2>
+      <div class="body">
+        <p>By default a message is a Conventional Commits subject: a type, then what changed, in the imperative, at most 72 characters, no trailing period. If the repository has a commitlint config, its types, scopes and limits go into the prompt, so the message passes your <code>commit-msg</code> check.</p>
+        <dl class="flags">
+          {style.map((f) => (<div><dt><code>{f.flag}</code></dt><dd>{f.text}</dd></div>))}
+        </dl>
+        <p class="note"><code>aicommit --init</code> saves the options you choose as <code>AICOMMIT_*</code> keys in .env, so you type them once.</p>
+      </div>
+    </section>
+
+    <section class="sec" aria-labelledby="flow-title">
+      <h2 id="flow-title">Review it, or let it run</h2>
+      <div class="body">
+        <h3>Review before it commits</h3>
+        <dl class="flags">
+          {review.map((f) => (<div><dt><code>{f.flag}</code></dt><dd>{f.text}</dd></div>))}
+        </dl>
+        <h3>Hand over the rest</h3>
+        <dl class="flags">
+          {handover.map((f) => (<div><dt><code>{f.flag}</code></dt><dd>{f.text}</dd></div>))}
+        </dl>
+        <p class="more"><a href="/wiki/command-reference/command-reference/">All commands</a></p>
+      </div>
+    </section>
+
+    <section class="sec" aria-labelledby="tools-title">
+      <h2 id="tools-title">In your editor and CI</h2>
+      <div class="body tools">
+        <div>
+          <h3>VS Code</h3>
+          <p>The <a href="https://marketplace.visualstudio.com/items?itemName=suenot.suenot-aicommit-vscode">aicommit extension</a> adds a Generate Commit Message button to Source Control and puts the message into the commit box.</p>
+        </div>
+        <div>
+          <h3>git commit</h3>
+          <Command cmd="aicommit --hook=install" />
+          <p>Installs a prepare-commit-msg hook: plain <code>git commit</code> opens the editor with the message already written. Merges, amends and <code>-m</code> are left alone.</p>
+        </div>
+        <div>
+          <h3>GitHub Actions</h3>
+          <pre class="yaml"><code>{action}</code></pre>
+          <p>Writes a message for staged changes in a workflow, or checks the commits of a push. <a href={`${repo}/blob/master/action.yml`}>Inputs and outputs</a></p>
+        </div>
+      </div>
+    </section>
+  </div>
+</Base>
 
 <style>
-	main {
-		width: 100%;
-		overflow-x: hidden;
-	}
+  .hero { display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(2rem, 5vw, 3.5rem); align-items: start; padding-block: clamp(2.5rem, 7vw, 5.5rem) clamp(3rem, 7vw, 5rem); }
+  @media (min-width: 1100px) { .hero { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); } }
+  .hero-text { max-width: 38rem; }
+  h1 { font: 700 clamp(2.1rem, 1.35rem + 3vw, 3.25rem)/1.08 var(--mono); letter-spacing: -0.045em; margin: 0 0 1.5rem; text-wrap: balance; }
+  .lede { font-size: clamp(1.0625rem, 1rem + 0.3vw, 1.1875rem); line-height: 1.55; margin: 0 0 2rem; max-width: 34rem; }
+  .lede code { font-size: 0.92em; background: var(--panel); padding: 0.1em 0.35em; border-radius: 4px; }
+  .hero-links { display: flex; flex-wrap: wrap; gap: 0.5rem 1.75rem; margin: 1.25rem 0 0; font-weight: 600; font-size: 0.9688rem; }
+
+  .sections { display: grid; }
+  .sec { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem 2.5rem; padding-block: clamp(2.5rem, 5vw, 3.5rem); border-top: 1px solid var(--rule); scroll-margin-top: 1rem; }
+  @media (min-width: 900px) { .sec { grid-template-columns: var(--side) minmax(0, 1fr); } }
+  h2 { font: 700 1.375rem/1.25 var(--mono); letter-spacing: -0.03em; margin: 0; text-wrap: balance; }
+  @media (min-width: 900px) { h2 { font-size: 1.25rem; padding-top: 0.15rem; } }
+  .body { max-width: 46rem; min-width: 0; }
+  .body > p { margin: 0 0 1.25rem; }
+  .body > :last-child { margin-bottom: 0; }
+  .body code { font-size: 0.88em; }
+  h3 { font: 700 1.0625rem/1.3 var(--sans); margin: 2rem 0 0.75rem; }
+  h3:first-child { margin-top: 0; }
+
+  .cmds, .steps, .flags, .tools { grid-template-columns: minmax(0, 1fr); }
+  .cmds { list-style: none; margin: 0 0 1.25rem; padding: 0; display: grid; gap: 0.625rem; }
+
+  .steps { list-style: none; counter-reset: step; margin: 0; padding: 0; display: grid; gap: 1.5rem; }
+  .steps li { counter-increment: step; display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: 0.5rem 0.5rem; }
+  .steps li::before { content: counter(step); grid-row: span 2; font: 700 1rem/2.9rem var(--mono); color: var(--amber); }
+  .steps p { margin: 0; color: var(--muted); }
+
+  .table { overflow-x: auto; margin: 0 0 1rem; border: 1px solid var(--rule); border-radius: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.9375rem; line-height: 1.45; min-width: 38rem; }
+  th, td { text-align: left; vertical-align: top; padding: 0.75rem 1rem; border-bottom: 1px solid var(--rule); }
+  tbody tr:last-child > * { border-bottom: 0; }
+  thead th { font-weight: 600; color: var(--muted); background: var(--panel); }
+  tbody th { font-weight: 700; white-space: nowrap; }
+  td:last-child { white-space: nowrap; }
+  .more { font-weight: 600; font-size: 0.9688rem; }
+
+  .flags { margin: 0 0 1.25rem; display: grid; }
+  .flags > div { display: grid; gap: 0.25rem 1.5rem; padding-block: 0.7rem; border-bottom: 1px solid var(--rule); }
+  .flags > div:first-child { border-top: 1px solid var(--rule); }
+  @media (min-width: 700px) { .flags > div { grid-template-columns: minmax(0, 17rem) minmax(0, 1fr); } }
+  dt code { font-size: 0.875rem; font-weight: 700; overflow-wrap: break-word; }
+  dd { margin: 0; }
+  .note { color: var(--muted); }
+
+  .tools { display: grid; gap: 2rem; }
+  .tools h3 { margin: 0 0 0.5rem; }
+  .tools p { margin: 0.75rem 0 0; }
+  .tools > div > p:first-of-type { margin-top: 0; }
+  .tools h3 + :global(.cmd), .tools h3 + .yaml { margin-top: 0; }
+  .yaml { margin: 0; padding: 1rem 1.25rem; background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; overflow-x: auto; font-size: 0.875rem; line-height: 1.6; }
 </style>

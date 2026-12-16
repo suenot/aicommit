@@ -1,0 +1,100 @@
+---
+// The hero example: a staged diff, then what aicommit prints. The output lines are the
+// real ones from src/git.rs; only the diff and the numbers are made up.
+type Line = { k: string; t: string };
+const before: Line[] = [
+  { k: 'cmd', t: 'git diff --staged' },
+  { k: 'meta', t: 'diff --git a/src/client.ts b/src/client.ts' },
+  { k: 'meta', t: '@@ -17,3 +17,8 @@' },
+  { k: 'ctx', t: ' export async function send(req: Request) {' },
+  { k: 'del', t: '-  return fetch(req);' },
+  { k: 'add', t: '+  const res = await fetch(req);' },
+  { k: 'add', t: '+  if (res.status === 429) {' },
+  { k: 'add', t: '+    await sleep(retryAfter(res));' },
+  { k: 'add', t: '+    return fetch(req);' },
+  { k: 'add', t: '+  }' },
+  { k: 'add', t: '+  return res;' },
+  { k: 'ctx', t: ' }' },
+  { k: 'gap', t: '' },
+  { k: 'cmd', t: 'aicommit' },
+];
+const message = 'fix: retry once when the API answers 429';
+const after: Line[] = [
+  { k: 'gap', t: '' },
+  { k: 'out', t: 'Tokens: 412↑ 14↓' },
+  { k: 'out', t: 'API Cost: $0.0000' },
+  { k: 'out', t: 'Model used: meta-llama/llama-4-maverick:free' },
+  { k: 'out', t: 'Commit successfully created.' },
+];
+---
+<figure class="demo" data-demo>
+  <div class="demo-bar">
+    <span>~/api-client <span class="branch">main</span></span>
+    <button type="button" class="replay" data-replay hidden>Run again</button>
+  </div>
+  <pre class="screen" aria-label="aicommit writes a commit message for a staged diff"><code>{before.map((l) => <span class:list={['ln', l.k]}>{l.t || ' '}</span>)}<span class="ln out" data-gen>Generated commit message: "<mark data-msg>{message}</mark><span data-later>"</span></span>{after.map((l) => <span class:list={['ln', l.k]} data-later>{l.t || ' '}</span>)}</code></pre>
+  <figcaption>The diff and the numbers are an example. The output is what aicommit prints.</figcaption>
+</figure>
+
+<script>
+  const demo = document.querySelector<HTMLElement>('[data-demo]');
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (demo && !still) {
+    const msg = demo.querySelector<HTMLElement>('[data-msg]')!;
+    const gen = demo.querySelector<HTMLElement>('[data-gen]')!;
+    const later = [...demo.querySelectorAll<HTMLElement>('[data-later]')];
+    const replay = demo.querySelector<HTMLButtonElement>('[data-replay]')!;
+    const text = msg.textContent ?? '';
+    let timers: number[] = [];
+    const at = (ms: number, fn: () => void) => timers.push(window.setTimeout(fn, ms));
+    const play = () => {
+      timers.forEach(clearTimeout);
+      timers = [];
+      replay.hidden = true;
+      demo.classList.add('is-typing');
+      msg.textContent = '';
+      gen.classList.add('is-hidden');
+      later.forEach((el) => el.classList.add('is-hidden'));
+      let t = 650;
+      at(t, () => gen.classList.remove('is-hidden'));
+      for (let i = 1; i <= text.length; i++) {
+        t += 34;
+        at(t, () => (msg.textContent = text.slice(0, i)));
+      }
+      t += 120;
+      at(t, () => demo.classList.remove('is-typing'));
+      later.forEach((el, i) => at(t + 200 + i * 140, () => el.classList.remove('is-hidden')));
+      at(t + 200 + later.length * 140, () => (replay.hidden = false));
+    };
+    const seen = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        seen.disconnect();
+        play();
+      }
+    }, { threshold: 0.4 });
+    seen.observe(demo);
+    replay.addEventListener('click', play);
+  }
+</script>
+
+<style>
+  .demo { margin: 0; min-width: 0; }
+  .demo-bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 2.75rem; padding: 0 0.5rem 0 1.25rem; border: 1px solid var(--rule); border-bottom: 0; border-radius: 10px 10px 0 0; background: var(--panel); font: 400 0.8125rem/1 var(--mono); color: var(--muted); }
+  .branch { margin-left: 0.5rem; color: var(--add); }
+  .replay { font: 600 0.8125rem/1 var(--sans); color: var(--ink); background: var(--paper); border: 1px solid var(--rule); border-radius: 6px; padding: 0.45rem 0.7rem; cursor: pointer; }
+  .replay:hover { border-color: var(--muted); }
+  .screen { margin: 0; padding: 1rem 0 1.25rem; overflow-x: auto; border: 1px solid var(--rule); border-radius: 0 0 10px 10px; background: var(--paper); font-size: clamp(0.75rem, 0.69rem + 0.25vw, 0.84375rem); line-height: 1.7; scrollbar-width: thin; }
+  .screen code { display: block; font-size: inherit; }
+  .ln { display: block; padding: 0 1.25rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .cmd { font-weight: 700; }
+  .cmd::before { content: '$ ' / ''; color: var(--muted); font-weight: 400; }
+  .meta { color: var(--muted); }
+  .add { background: var(--add-bg); color: var(--add); }
+  .del { background: var(--del-bg); color: var(--del); }
+  .out { color: var(--muted); }
+  [data-gen] { color: var(--ink); }
+  mark { background: color-mix(in srgb, var(--spark) 30%, transparent); color: var(--ink); font-weight: 700; border-radius: 2px; padding: 0.1em 0; }
+  .is-typing mark::after { content: ''; display: inline-block; width: 0.6em; height: 1.15em; margin-left: 1px; vertical-align: -0.2em; background: var(--ink); }
+  .is-hidden { visibility: hidden; }
+  figcaption { margin-top: 0.75rem; font-size: 0.8125rem; color: var(--muted); }
+</style>

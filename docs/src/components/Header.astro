@@ -1,0 +1,34 @@
+---
+import Mark from './Mark.astro';
+const path = Astro.url.pathname;
+const links = [
+  { href: '/wiki/', label: 'Docs' },
+  { href: '/changelog/', label: 'Changelog' },
+  { href: 'https://github.com/suenot/aicommit', label: 'GitHub' },
+];
+---
+<header class="site-header">
+  <div class="wrap bar">
+    <a class="brand" href="/" aria-label="aicommit, home">
+      <Mark size={30} />
+      <span>aicommit</span>
+    </a>
+    <nav aria-label="Main">
+      <ul>
+        {links.map((l) => (
+          <li><a href={l.href} aria-current={path.startsWith(l.href) ? 'page' : undefined}>{l.label}</a></li>
+        ))}
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<style>
+  .site-header { border-bottom: 1px solid var(--rule); }
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 4.25rem; }
+  .brand { display: inline-flex; align-items: center; gap: 0.6rem; text-decoration: none; font: 700 1.1875rem/1 var(--mono); letter-spacing: -0.02em; }
+  nav ul { display: flex; gap: clamp(1rem, 3vw, 2rem); list-style: none; margin: 0; padding: 0; }
+  nav a { text-decoration: none; font-weight: 600; font-size: 0.9688rem; color: var(--muted); padding: 0.5rem 0; }
+  nav a:hover, nav a[aria-current='page'] { color: var(--ink); }
+  nav a[aria-current='page'] { text-decoration: underline; text-decoration-color: var(--spark); text-decoration-thickness: 2px; text-underline-offset: 0.45em; }
+</style>

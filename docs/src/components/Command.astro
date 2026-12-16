@@ -1,0 +1,34 @@
+---
+// A shell command with a copy button. The "$ " prompt is drawn by CSS, so it is not copied.
+interface Props { cmd: string }
+const { cmd } = Astro.props;
+---
+<div class="cmd">
+  <code>{cmd}</code>
+  <button type="button" class="copy" data-copy={cmd} aria-live="polite">Copy</button>
+</div>
+
+<script>
+  for (const button of document.querySelectorAll<HTMLButtonElement>('button[data-copy]')) {
+    button.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(button.dataset.copy ?? '');
+        button.textContent = 'Copied';
+      } catch {
+        const code = button.previousElementSibling;
+        if (code) getSelection()?.selectAllChildren(code);
+        button.textContent = 'Press Ctrl+C';
+      }
+      setTimeout(() => (button.textContent = 'Copy'), 1800);
+    });
+  }
+</script>
+
+<style>
+  .cmd { display: flex; align-items: center; gap: 0.75rem; max-width: 34rem; background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; padding: 0.4rem 0.4rem 0.4rem 1rem; }
+  code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; font-size: 0.9375rem; line-height: 2; scrollbar-width: thin; }
+  @media (max-width: 30rem) { code { white-space: normal; overflow-wrap: anywhere; font-size: 0.875rem; line-height: 1.5; padding-block: 0.3rem; } }
+  code::before { content: '$ ' / ''; color: var(--muted); }
+  .copy { flex: none; font: 600 0.8125rem/1 var(--sans); color: var(--ink); background: var(--paper); border: 1px solid var(--rule); border-radius: 6px; padding: 0.5rem 0.75rem; cursor: pointer; min-width: 4.5rem; }
+  .copy:hover { border-color: var(--muted); }
+</style>

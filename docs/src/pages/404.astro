@@ -1,0 +1,16 @@
+---
+import Base from '../layouts/Base.astro';
+---
+<Base title="Page not found">
+  <div class="wrap">
+    <header class="page-head">
+      <h1>No page at this address</h1>
+      <p>The link may be old: the docs moved from suenot.github.io/aicommit to this site.</p>
+    </header>
+    <p class="links"><a href="/">Home</a><a href="/wiki/">Docs</a><a href="/changelog/">Changelog</a></p>
+  </div>
+</Base>
+
+<style>
+  .links { display: flex; flex-wrap: wrap; gap: 0.5rem 2rem; font-weight: 600; margin: 0; }
+</style>
