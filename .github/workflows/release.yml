@@ -1,740 +1,296 @@
 name: Release
 
+# A v* tag builds every binary and package, creates the GitHub release and
+# publishes to crates.io, npm and the Homebrew tap. Pull requests that touch
+# packaging run the same jobs as a dry run: everything is built, nothing is
+# published.
 on:
   push:
-    tags:
-      - "v*"
+    tags: ['v*']
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'package.json'
+      - 'index.js'
+      - 'version'
+  workflow_dispatch:
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
-  build-and-release:
+  version:
     runs-on: ubuntu-latest
     outputs:
-      upload_url: ${{ steps.create_release.outputs.upload_url }}
-    steps:
-      - name: Create Release
-        id: create_release
-        uses: softprops/action-gh-release@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tag_name: ${{ github.ref }}
-          release_name: Release ${{ github.ref }}
-          draft: false
-          prerelease: false
-
-  build-linux-x86:
-    needs: build-and-release
-    runs-on: ubuntu-latest
+      version: ${{ steps.v.outputs.version }}
+      publish: ${{ steps.v.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions-rs/toolchain@v1
-        with:
-          toolchain: stable
-          target: x86_64-unknown-linux-gnu
-          override: true
-      - name: Cache dependencies
-        uses: actions/cache@v3
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: linux-x86_64-cargo-${{ hashFiles('**/Cargo.lock') }}
-      - name: Build
-        uses: actions-rs/cargo@v1
-        with:
-          command: build
-          args: --release --target x86_64-unknown-linux-gnu
-      - name: Prepare binary
+      - id: v
+        name: Check versions
         run: |
-          mkdir -p dist
-          cp ./target/x86_64-unknown-linux-gnu/release/aicommit ./dist/aicommit-linux-x86_64
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: binaries-linux-x86_64-${{ github.ref_name }}
-          path: ./dist/aicommit-linux-x86_64
-          if-no-files-found: error
-      - name: Upload Release Asset
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ needs.build-and-release.outputs.upload_url }}
-          asset_path: ./dist/aicommit-linux-x86_64
-          asset_name: aicommit-linux-x86_64
-          asset_content_type: application/octet-stream
-
-  build-macos-x86:
-    needs: build-and-release
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions-rs/toolchain@v1
-        with:
-          toolchain: stable
-          target: x86_64-apple-darwin
-          override: true
-      - name: Build
-        uses: actions-rs/cargo@v1
-        with:
-          command: build
-          args: --release --target x86_64-apple-darwin
-      - name: Prepare binary
-        run: |
-          mkdir -p dist
-          cp ./target/x86_64-apple-darwin/release/aicommit ./dist/aicommit-macos-x86_64
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: binaries-macos-x86_64-${{ github.ref_name }}
-          path: ./dist/aicommit-macos-x86_64
-          if-no-files-found: error
-      - name: Upload Release Asset
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ needs.build-and-release.outputs.upload_url }}
-          asset_path: ./dist/aicommit-macos-x86_64
-          asset_name: aicommit-macos-x86_64
-          asset_content_type: application/octet-stream
-
-  build-macos-arm:
-    needs: build-and-release
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions-rs/toolchain@v1
-        with:
-          toolchain: stable
-          target: aarch64-apple-darwin
-          override: true
-      - name: Build
-        uses: actions-rs/cargo@v1
-        with:
-          command: build
-          args: --release --target aarch64-apple-darwin
-      - name: Prepare binary
-        run: |
-          mkdir -p dist
-          cp ./target/aarch64-apple-darwin/release/aicommit ./dist/aicommit-macos-aarch64
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: binaries-macos-aarch64-${{ github.ref_name }}
-          path: ./dist/aicommit-macos-aarch64
-          if-no-files-found: error
-      - name: Upload Release Asset
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ needs.build-and-release.outputs.upload_url }}
-          asset_path: ./dist/aicommit-macos-aarch64
-          asset_name: aicommit-macos-aarch64
-          asset_content_type: application/octet-stream
-
-  build-windows-x86:
-    needs: build-and-release
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions-rs/toolchain@v1
-        with:
-          toolchain: stable
-          target: x86_64-pc-windows-msvc
-          override: true
-      - name: Build
-        uses: actions-rs/cargo@v1
-        with:
-          command: build
-          args: --release --target x86_64-pc-windows-msvc
-      - name: Prepare binary
-        run: |
-          mkdir -p dist
-          cp ./target/x86_64-pc-windows-msvc/release/aicommit.exe ./dist/aicommit-windows-x86_64.exe
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: binaries-windows-x86_64-${{ github.ref_name }}
-          path: ./dist/aicommit-windows-x86_64.exe
-          if-no-files-found: error
-      - name: Upload Release Asset
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ needs.build-and-release.outputs.upload_url }}
-          asset_path: ./dist/aicommit-windows-x86_64.exe
-          asset_name: aicommit-windows-x86_64.exe
-          asset_content_type: application/octet-stream
-
-  build-windows-arm:
-    needs: build-and-release
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions-rs/toolchain@v1
-        with:
-          toolchain: stable
-          target: aarch64-pc-windows-msvc
-          override: true
-      - name: Build
-        uses: actions-rs/cargo@v1
-        with:
-          command: build
-          args: --release --target aarch64-pc-windows-msvc
-      - name: Prepare binary
-        run: |
-          mkdir -p dist
-          cp ./target/aarch64-pc-windows-msvc/release/aicommit.exe ./dist/aicommit-windows-aarch64.exe
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: binaries-windows-aarch64-${{ github.ref_name }}
-          path: ./dist/aicommit-windows-aarch64.exe
-          if-no-files-found: error
-      - name: Upload Release Asset
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ needs.build-and-release.outputs.upload_url }}
-          asset_path: ./dist/aicommit-windows-aarch64.exe
-          asset_name: aicommit-windows-aarch64.exe
-          asset_content_type: application/octet-stream
-
-  publish-crates:
-    needs: build-and-release
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions-rs/toolchain@v1
-        with:
-          toolchain: stable
-          override: true
-      - name: Publish to crates.io
-        uses: actions-rs/cargo@v1
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        with:
-          command: publish
-          args: --allow-dirty
-
-  publish-npm:
-    needs: [build-linux-x86, build-macos-x86, build-macos-arm, build-windows-x86, build-windows-arm]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
-        with:
-          pattern: binaries-*-${{ github.ref_name }}
-          path: bin
-          merge-multiple: true
-      - name: Show binary files
-        run: |
-          echo "Binary files in bin/:"
-          ls -la bin/
-          # Проверяем наличие всех необходимых бинарников
-          for file in aicommit-linux-x86_64 aicommit-macos-x86_64 aicommit-macos-aarch64 aicommit-windows-x86_64.exe aicommit-windows-aarch64.exe; do
-            if [ ! -f "bin/$file" ]; then
-              echo "Error: Missing binary: $file"
+          cargo_v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          npm_v=$(node -p "require('./package.json').version")
+          file_v=$(tr -d '[:space:]' < version)
+          echo "Cargo.toml=$cargo_v package.json=$npm_v version=$file_v"
+          if [ "$cargo_v" != "$npm_v" ] || [ "$cargo_v" != "$file_v" ]; then
+            echo "::error::Cargo.toml, package.json and version disagree"
+            exit 1
+          fi
+          publish=false
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            if [ "$GITHUB_REF_NAME" != "v$cargo_v" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match version $cargo_v"
               exit 1
             fi
-          done
-          file bin/* || true
-          chmod +x bin/aicommit-*
-      - name: Rename binaries for npm
-        run: |
-          mkdir -p bin/linux-x64
-          mkdir -p bin/darwin-x64
-          mkdir -p bin/darwin-arm64
-          mkdir -p bin/win32-x64
-          mkdir -p bin/win32-arm64
-          
-          mv bin/aicommit-linux-x86_64 bin/linux-x64/aicommit
-          mv bin/aicommit-macos-x86_64 bin/darwin-x64/aicommit
-          mv bin/aicommit-macos-aarch64 bin/darwin-arm64/aicommit
-          mv bin/aicommit-windows-x86_64.exe bin/win32-x64/aicommit.exe
-          mv bin/aicommit-windows-aarch64.exe bin/win32-arm64/aicommit.exe
-          
-          chmod +x bin/**/aicommit*
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+            publish=true
+          fi
+          echo "version=$cargo_v" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build ${{ matrix.asset }}
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, asset: aicommit-linux-x86_64, smoke: true }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, asset: aicommit-linux-aarch64, smoke: true }
+          - { os: macos-latest, target: x86_64-apple-darwin, asset: aicommit-macos-x86_64, smoke: false }
+          - { os: macos-latest, target: aarch64-apple-darwin, asset: aicommit-macos-aarch64, smoke: true }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, asset: aicommit-windows-x86_64.exe, smoke: true }
+          - { os: windows-latest, target: aarch64-pc-windows-msvc, asset: aicommit-windows-aarch64.exe, smoke: false }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          node-version: '20.x'
-          registry-url: 'https://registry.npmjs.org'
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Collect binary
+        shell: bash
+        run: |
+          mkdir -p dist
+          bin="target/${{ matrix.target }}/release/aicommit"
+          if [ -f "$bin.exe" ]; then bin="$bin.exe"; fi
+          cp "$bin" "dist/${{ matrix.asset }}"
+      - name: Smoke test
+        if: matrix.smoke
+        shell: bash
+        run: ./dist/${{ matrix.asset }} --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+
+  packages:
+    name: deb and rpm
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: aicommit-linux-*
+          path: dist
+          merge-multiple: true
+      - name: Install nfpm
+        run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
+      - name: Build packages
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          mkdir -p pkg
+          for arch in amd64 arm64; do
+            if [ "$arch" = amd64 ]; then bin=aicommit-linux-x86_64; else bin=aicommit-linux-aarch64; fi
+            cat > nfpm.yaml <<EOF
+          name: aicommit
+          arch: $arch
+          platform: linux
+          version: $VERSION
+          section: utils
+          priority: optional
+          maintainer: suenot <suenot@users.noreply.github.com>
+          description: AI-generated git commit messages from your changes.
+          homepage: https://github.com/suenot/aicommit
+          license: MIT
+          depends:
+            - git
+          contents:
+            - src: dist/$bin
+              dst: /usr/bin/aicommit
+              file_info:
+                mode: 0755
+          EOF
+            nfpm package --config nfpm.yaml --packager deb --target pkg/
+            nfpm package --config nfpm.yaml --packager rpm --target pkg/
+          done
+          ls -l pkg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: pkg/*
+          if-no-files-found: error
+
+  release:
+    if: needs.version.outputs.publish == 'true'
+    needs: [version, build, packages]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums and release notes
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          (cd dist && sha256sum * > SHA256SUMS)
+          awk -v v="$VERSION" '
+            index($0, "## [" v "]") == 1 { found = 1; next }
+            found && index($0, "## [") == 1 { exit }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "See [CHANGELOG.md](https://github.com/suenot/aicommit/blob/master/CHANGELOG.md)." > notes.md
+          fi
+          cat notes.md
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          body_path: notes.md
+
+  crates:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Check package
+        if: needs.version.outputs.publish != 'true'
+        run: cargo publish --dry-run --locked
+      - name: Publish to crates.io
+        if: needs.version.outputs.publish == 'true'
+        run: cargo publish --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+  npm:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: aicommit-*
+          path: dist
+          merge-multiple: true
+      - name: Lay out binaries
+        run: |
+          place() { mkdir -p "bin/$2"; cp "dist/$1" "bin/$2/$3"; chmod +x "bin/$2/$3"; }
+          place aicommit-linux-x86_64 linux-x64 aicommit
+          place aicommit-linux-aarch64 linux-arm64 aicommit
+          place aicommit-macos-x86_64 darwin-x64 aicommit
+          place aicommit-macos-aarch64 darwin-arm64 aicommit
+          place aicommit-windows-x86_64.exe win32-x64 aicommit.exe
+          place aicommit-windows-aarch64.exe win32-arm64 aicommit.exe
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Check package contents
+        run: npm pack --dry-run
       - name: Publish to npm
-        run: npm publish --access public
+        if: needs.version.outputs.publish == 'true'
+        run: npm publish --access public --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
-  publish-homebrew:
-    needs: [build-macos-x86, build-macos-arm]
+  homebrew:
+    if: needs.version.outputs.publish == 'true'
+    needs: [version, release]
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout tap repo
-        uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: aicommit-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/checkout@v4
         with:
           repository: suenot/homebrew-tap
           path: homebrew-tap
           token: ${{ secrets.GH_TOKEN }}
-      
-      - name: Download macOS binaries
-        uses: actions/download-artifact@v4
-        with:
-          pattern: binaries-macos-*
-          path: dist/
-          merge-multiple: true
-
-      - name: Calculate SHA256
-        id: sha-calc
-        run: |
-          echo "sha256_x86=$(sha256sum dist/aicommit-macos-x86_64 | awk '{ print $1 }')" >> $GITHUB_OUTPUT
-          echo "sha256_arm=$(sha256sum dist/aicommit-macos-aarch64 | awk '{ print $1 }')" >> $GITHUB_OUTPUT
-
       - name: Update formula
         env:
-          VERSION: ${{ github.ref_name }}
-          SHA256_X86: ${{ steps.sha-calc.outputs.sha256_x86 }}
-          SHA256_ARM: ${{ steps.sha-calc.outputs.sha256_arm }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          cat > homebrew-tap/Formula/aicommit.rb <<EOL
+          sha() { sha256sum "dist/$1" | cut -d' ' -f1; }
+          url="https://github.com/suenot/aicommit/releases/download/v$VERSION"
+          cat > homebrew-tap/Formula/aicommit.rb <<EOF
           class Aicommit < Formula
-            desc "AI-powered commit message generator"
+            desc "AI-generated git commit messages"
             homepage "https://github.com/suenot/aicommit"
-            version "${VERSION}"
+            version "$VERSION"
             license "MIT"
 
             on_macos do
               on_arm do
-                url "https://github.com/suenot/aicommit/releases/download/${VERSION}/aicommit-macos-aarch64"
-                sha256 "${SHA256_ARM}"
-
-                def install
-                  bin.install "aicommit-macos-aarch64" => "aicommit"
-                end
+                url "$url/aicommit-macos-aarch64"
+                sha256 "$(sha aicommit-macos-aarch64)"
               end
-
               on_intel do
-                url "https://github.com/suenot/aicommit/releases/download/${VERSION}/aicommit-macos-x86_64"
-                sha256 "${SHA256_X86}"
-
-                def install
-                  bin.install "aicommit-macos-x86_64" => "aicommit"
-                end
+                url "$url/aicommit-macos-x86_64"
+                sha256 "$(sha aicommit-macos-x86_64)"
               end
             end
+
+            on_linux do
+              on_arm do
+                url "$url/aicommit-linux-aarch64"
+                sha256 "$(sha aicommit-linux-aarch64)"
+              end
+              on_intel do
+                url "$url/aicommit-linux-x86_64"
+                sha256 "$(sha aicommit-linux-x86_64)"
+              end
+            end
+
+            def install
+              bin.install Dir["aicommit-*"].first => "aicommit"
+            end
+
+            test do
+              assert_match version.to_s, shell_output("#{bin}/aicommit --version")
+            end
           end
-          EOL
-
-      - name: Debug formula
-        run: |
-          echo "Generated formula:"
+          EOF
           cat homebrew-tap/Formula/aicommit.rb
-          echo "Files in dist:"
-          ls -la dist/
-
-      - name: Commit and push
+      - name: Push formula
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           cd homebrew-tap
-          git config user.name "GitHub Actions"
-          git config user.email "actions@github.com"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Formula/aicommit.rb
-          git commit -m "Update aicommit to ${{ github.ref_name }} with ARM support"
+          git commit -m "aicommit $VERSION"
           git push
-
-  build-deb-package:
-    needs: [build-and-release, build-linux-x86]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Set version
-        id: version
-        run: echo "version=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
-      - name: Download Linux binary
-        uses: actions/download-artifact@v4
-        with:
-          name: binaries-linux-x86_64-${{ github.ref_name }}
-          path: ./dist
-      - name: Create .deb package
-        run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          chmod +x ./dist/aicommit-linux-x86_64
-          mkdir -p debian/DEBIAN debian/usr/bin
-          cat > debian/DEBIAN/control << EOF
-          Package: aicommit
-          Version: ${VERSION}
-          Section: utils
-          Priority: optional
-          Architecture: amd64
-          Maintainer: Cascade Team
-          Description: AI-powered commit message generator
-           A tool that helps developers write better commit messages using AI.
-          EOF
-          cp ./dist/aicommit-linux-x86_64 debian/usr/bin/aicommit
-          dpkg-deb --build debian ./dist/aicommit_${VERSION}_amd64.deb
-      - name: Upload .deb artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: aicommit-deb-${{ github.ref_name }}
-          path: ./dist/aicommit_*_amd64.deb
-          if-no-files-found: error
-      - name: Upload .deb Release Asset
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          UPLOAD_URL: ${{ needs.build-and-release.outputs.upload_url }}
-        with:
-          upload_url: ${{ env.UPLOAD_URL }}
-          asset_path: ./dist/aicommit_${{ steps.version.outputs.version }}_amd64.deb
-          asset_name: aicommit_${{ github.ref_name }}_amd64.deb
-          asset_content_type: application/vnd.debian.binary-package
-
-  build-rpm-package:
-    needs: [build-and-release, build-linux-x86]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Set version
-        id: version
-        run: echo "version=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
-      - name: Install RPM tools
-        run: sudo apt-get update && sudo apt-get install -y rpm
-      - name: Download Linux binary
-        uses: actions/download-artifact@v4
-        with:
-          name: binaries-linux-x86_64-${{ github.ref_name }}
-          path: ./dist
-      - name: Create RPM structure
-        run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          chmod +x ./dist/aicommit-linux-x86_64
-          mkdir -p rpmbuild/{SPECS,BUILD,BUILDROOT,RPMS,SOURCES}
-          cp ./dist/aicommit-linux-x86_64 rpmbuild/SOURCES/aicommit
-          cat > rpmbuild/SPECS/aicommit.spec << EOF
-          Name:           aicommit
-          Version:        ${VERSION}
-          Release:        1%{?dist}
-          Summary:        AI-powered commit message generator
-          License:        MIT
-          URL:           https://github.com/suenot/aicommit
-          BuildArch:     x86_64
-
-          %description
-          A tool that helps developers write better commit messages using AI.
-
-          %install
-          mkdir -p %{buildroot}/usr/bin
-          cp %{_sourcedir}/aicommit %{buildroot}/usr/bin/aicommit
-
-          %files
-          /usr/bin/aicommit
-
-          %changelog
-          * $(date '+%a %b %d %Y') Cascade Team <team@cascade.dev> - ${VERSION}
-          - Initial RPM release
-          EOF
-      - name: Build RPM package
-        run: rpmbuild --define "_topdir $(pwd)/rpmbuild" -bb rpmbuild/SPECS/aicommit.spec
-      - name: Move RPM to dist
-        run: |
-          mkdir -p dist
-          cp rpmbuild/RPMS/x86_64/*.rpm ./dist/
-          ls -la ./dist/
-      - name: Upload RPM artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: aicommit-rpm-${{ github.ref_name }}
-          path: ./dist/*.rpm
-          if-no-files-found: error
-      - name: Upload RPM Release Asset
-        uses: actions/upload-release-asset@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          UPLOAD_URL: ${{ needs.build-and-release.outputs.upload_url }}
-        with:
-          upload_url: ${{ env.UPLOAD_URL }}
-          asset_path: ./dist/aicommit-${{ steps.version.outputs.version }}-1.x86_64.rpm
-          asset_name: aicommit-${{ github.ref_name }}-1.x86_64.rpm
-          asset_content_type: application/x-rpm
-
-  build-alpine-package:
-    needs: [build-and-release, build-linux-x86]
-    runs-on: ubuntu-latest
-    container: alpine:latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install build tools
-        run: |
-          apk add --no-cache alpine-sdk sudo
-          adduser -D builder
-          addgroup builder abuild
-          echo "builder ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
-      - name: Download Linux binary
-        uses: actions/download-artifact@v4
-        with:
-          name: binaries-linux-x86_64-${{ github.ref_name }}
-          path: ./dist
-      - name: Create APKBUILD
-        run: |
-          VERSION="${GITHUB_REF#refs/tags/v}"
-          chmod +x ./dist/aicommit-linux-x86_64
-          mkdir -p /home/builder/packages/aicommit
-          cp -r ./dist /home/builder/packages/aicommit/dist
-          cat > /home/builder/packages/aicommit/APKBUILD << EOF
-          # Contributor: Cascade Team
-          # Maintainer: Cascade Team
-          pkgname=aicommit
-          pkgver=${VERSION}
-          pkgrel=0
-          pkgdesc="AI-powered commit message generator"
-          url="https://github.com/suenot/aicommit"
-          arch="x86_64"
-          license="MIT"
-          depends=""
-          makedepends=""
-          source=""
-          builddir="\$srcdir/\$pkgname-\$pkgver"
-
-          package() {
-              mkdir -p "\$pkgdir"/usr/bin
-              install -m755 "\$startdir"/dist/aicommit-linux-x86_64 "\$pkgdir"/usr/bin/aicommit
-          }
-          EOF
-          chown -R builder:builder /home/builder/packages
-      - name: Build Alpine package
-        run: |
-          su builder -c "cd /home/builder/packages/aicommit && abuild-keygen -a -n && abuild -r -P /home/builder/packages/output"
-      - name: Copy package to dist
-        run: |
-          mkdir -p dist
-          cp /home/builder/packages/output/x86_64/*.apk ./dist/ || cp /home/builder/packages/aicommit/packages/x86_64/*.apk ./dist/
-          ls -la ./dist/
-      - name: Upload Alpine package artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: aicommit-alpine-${{ github.ref_name }}
-          path: ./dist/*.apk
-          if-no-files-found: error
-      - name: Upload Alpine Release Asset
-        uses: softprops/action-gh-release@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          files: ./dist/*.apk
-
-  build-arch-package:
-    needs: [build-and-release, build-linux-x86]
-    runs-on: ubuntu-latest
-    container: archlinux:base-devel
-    steps:
-      - uses: actions/checkout@v4
-      - name: Setup non-root user
-        run: |
-          useradd -m builder
-          echo "builder ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
-      - name: Download Linux binary
-        uses: actions/download-artifact@v4
-        with:
-          name: binaries-linux-x86_64-${{ github.ref_name }}
-          path: ./dist
-      - name: Create PKGBUILD
-        run: |
-          VERSION="${GITHUB_REF#refs/tags/v}"
-          chmod +x ./dist/aicommit-linux-x86_64
-          mkdir -p pkg
-          cat > pkg/PKGBUILD << EOF
-          # Maintainer: Cascade Team
-          pkgname=aicommit
-          pkgver=${VERSION}
-          pkgrel=1
-          pkgdesc="AI-powered commit message generator"
-          arch=('x86_64')
-          url="https://github.com/suenot/aicommit"
-          license=('MIT')
-          depends=()
-          source=()
-          sha256sums=()
-
-          package() {
-              install -Dm755 ../dist/aicommit-linux-x86_64 "\$pkgdir/usr/bin/aicommit"
-          }
-          EOF
-          chown -R builder:builder pkg dist
-      - name: Build Arch package
-        run: |
-          su builder -c "cd pkg && makepkg -f"
-      - name: Copy package to dist
-        run: |
-          mkdir -p dist
-          cp pkg/*.pkg.tar.zst ./dist/
-          ls -la ./dist/
-      - name: Upload Arch package artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: aicommit-arch-${{ github.ref_name }}
-          path: ./dist/*.pkg.tar.zst
-          if-no-files-found: error
-      - name: Upload Arch Release Asset
-        uses: softprops/action-gh-release@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          files: ./dist/*.pkg.tar.zst
-
-  build-snap-package:
-    needs: [build-and-release, build-linux-x86]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Snapcraft
-        run: |
-          sudo snap install snapcraft --classic
-          sudo snap install lxd
-          sudo lxd init --auto
-      - name: Download Linux binary
-        uses: actions/download-artifact@v4
-        with:
-          name: binaries-linux-x86_64-${{ github.ref_name }}
-          path: ./dist
-      - name: Create snapcraft.yaml
-        run: |
-          mkdir -p snap
-          cat > snap/snapcraft.yaml << EOF
-          name: aicommit
-          version: '${GITHUB_REF#refs/tags/v}'
-          summary: AI-powered commit message generator
-          description: |
-            A tool that helps developers write better commit messages using AI.
-          grade: stable
-          confinement: strict
-          base: core22
-          
-          apps:
-            aicommit:
-              command: bin/aicommit
-              plugs:
-                - home
-                - network
-                - removable-media
-          
-          parts:
-            aicommit:
-              plugin: dump
-              source: dist/
-              prime:
-                - aicommit-linux-x86_64
-              override-prime: |
-                craftctl default
-                mkdir -p bin
-                mv aicommit-linux-x86_64 bin/aicommit
-                chmod +x bin/aicommit
-          EOF
-      - name: Build Snap package
-        run: |
-          sudo chmod a+w .
-          snapcraft --destructive-mode
-      - name: Upload Snap artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: aicommit-snap-${{ github.ref_name }}
-          path: ./*.snap
-          if-no-files-found: error
-      - name: Upload Snap Release Asset
-        uses: softprops/action-gh-release@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          files: ./*.snap
-
-  build-nix-package:
-    needs: [build-and-release, build-linux-x86]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Nix
-        uses: cachix/install-nix-action@v24
-      - name: Download Linux binary
-        uses: actions/download-artifact@v4
-        with:
-          name: binaries-linux-x86_64-${{ github.ref_name }}
-          path: ./dist
-      - name: Create default.nix
-        run: |
-          cat > default.nix << EOF
-          { lib, stdenv }:
-          
-          stdenv.mkDerivation rec {
-            pname = "aicommit";
-            version = "${GITHUB_REF#refs/tags/v}";
-          
-            src = ./dist;
-          
-            dontUnpack = true;
-            dontBuild = true;
-          
-            installPhase = ''
-              mkdir -p \$out/bin
-              cp \$src/aicommit-linux-x86_64 \$out/bin/aicommit
-              chmod +x \$out/bin/aicommit
-            '';
-          
-            meta = with lib; {
-              description = "AI-powered commit message generator";
-              homepage = "https://github.com/suenot/aicommit";
-              license = licenses.mit;
-              maintainers = [];
-              platforms = platforms.linux;
-            };
-          }
-          EOF
-      - name: Create flake.nix
-        run: |
-          cat > flake.nix << EOF
-          {
-            description = "AI-powered commit message generator";
-          
-            inputs = {
-              nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-              flake-utils.url = "github:numtide/flake-utils";
-            };
-          
-            outputs = { self, nixpkgs, flake-utils }:
-              flake-utils.lib.eachDefaultSystem (system:
-                let
-                  pkgs = nixpkgs.legacyPackages.\${system};
-                in
-                {
-                  packages = rec {
-                    aicommit = pkgs.callPackage ./default.nix {};
-                    default = aicommit;
-                  };
-                }
-              );
-          }
-          EOF
-      - name: Build Nix package
-        run: |
-          chmod +x ./dist/aicommit-linux-x86_64
-          RESULT=$(nix build --no-link --print-out-paths 'path:.#')
-          mkdir -p dist-nix
-          cp -L ${RESULT}/bin/aicommit dist-nix/aicommit-${{ github.ref_name }}-nix
-      - name: Upload Nix artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: aicommit-nix-${{ github.ref_name }}
-          path: dist-nix/aicommit-*
-          if-no-files-found: error
-      - name: Upload Nix Release Asset
-        uses: softprops/action-gh-release@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          files: dist-nix/aicommit-*

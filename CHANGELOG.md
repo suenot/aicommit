@@ -1,0 +1,140 @@
+# Changelog
+
+All notable changes to aicommit are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.144] - 2026-12-16
+
+### Added
+
+- Prebuilt Linux ARM64 binary, also used by the npm package and the Homebrew formula.
+- The Homebrew formula installs on Linux too: `brew install suenot/tap/aicommit`.
+- `.deb` and `.rpm` packages for x86_64 and ARM64, and a `SHA256SUMS` file, attached to each release.
+- CI: every push and pull request builds the code and runs the tests on Linux, macOS and Windows.
+- MIT `LICENSE` file.
+
+### Changed
+
+- The release workflow is rewritten: one build matrix, maintained actions, release notes taken from this changelog, and a check that the tag matches the version in `Cargo.toml`, `package.json` and `version`. Pull requests that touch packaging run it as a dry run.
+- npm releases use trusted publishing with provenance.
+- The docs site reads its changelog page and version badge from `CHANGELOG.md` and `Cargo.toml`, so they no longer drift.
+- The example workflow that writes commit messages in CI moved to `examples/github-workflow.yml`. It ran on every push to this repo and failed for lack of an API key.
+- The crates.io package contains only the sources.
+
+### Fixed
+
+- Windows builds, missing from releases since 0.1.140. Their failure also blocked npm publishing, so npm stayed at 0.1.138.
+- Docs deploy: GitHub Pages builds from the Astro workflow instead of the legacy Jekyll builder, which failed on every push.
+- The docs changelog page showed invented dates and only three releases.
+
+### Security
+
+- The docs site moved from Astro 5 to Astro 7. `npm audit` for the docs goes from 19 advisories, one of them critical, to none.
+
+### Removed
+
+- Alpine, Arch, Snap and Nix package jobs. None of them ever attached a package to a release.
+- A committed 7 MB macOS binary from 0.1.70, one-off refactoring scripts and an unused `CNAME` file.
+
+## [0.1.143] - 2026-03-05
+
+Covers 0.1.140 to 0.1.143.
+
+### Added
+
+- `--push-all` pushes to every configured remote.
+- Push output shows the HTTPS URL of the remote, including nested GitLab groups.
+- Git hook: `--hook=install`, `--hook=uninstall` and `--hook=status` manage a `prepare-commit-msg` hook that writes the message when you run `git commit`.
+- `.aicommitignore` keeps files out of the diff sent to the model. `--no-aicommitignore` turns it off.
+- GitHub Action (`action.yml`) and `--github-action` mode, with `--input-diff`, `--stdin`, `--output-format` and `--analyze-commits`.
+- Claude Code and OpenCode providers: the local `claude` or `opencode` CLI writes the message.
+- Logging system built on `tracing`.
+- Docs site rebuilt with Astro, with a wiki.
+
+### Changed
+
+- Reworked provider selection menu.
+- `main.rs` split into modules.
+
+### Fixed
+
+- Empty or invalid model replies no longer produce empty commits.
+- The npm package name is `@suenot/aicommit`.
+- All compiler warnings.
+
+## [0.1.139] - 2025-07-16
+
+### Changed
+
+- Version bump only, no user-facing changes.
+
+## [0.1.138] - 2025-05-12
+
+Covers 0.1.135 to 0.1.138.
+
+### Added
+
+- Simple Free mode (`--add-simple-free`): picks the best available free OpenRouter model and switches on failure. Failing models go to a jail or a blacklist (`--jail-status`, `--unjail`, `--unjail-all`).
+- `bin/get_free_models.py` lists the free OpenRouter models.
+
+## [0.1.134] - 2025-05-06
+
+Covers 0.1.128 to 0.1.134.
+
+### Changed
+
+- Large diffs are trimmed per file before they go to the model, so big changes still fit.
+
+### Added
+
+- `npm run install-globally` installs the CLI with Cargo.
+
+## [0.1.127] - 2025-04-08
+
+Covers 0.1.123 to 0.1.127.
+
+### Added
+
+- Watch mode: `--watch` commits as files change, and `--wait-for-edit` waits for edits to settle first.
+- VS Code extension.
+- Workflow diagram, logo and crates.io badge in the README.
+
+### Changed
+
+- Dependencies upgraded.
+
+## [0.1.122] - 2025-02-26
+
+Covers 0.1.105 to 0.1.122.
+
+### Added
+
+- `--verbose` shows the prompt sent to the model.
+- Automatic retry when a provider returns an error.
+- The upstream branch is set on the first push.
+- `--version` and `--help`.
+
+### Changed
+
+- Higher default max tokens.
+
+## [0.1.104] - 2025-02-01
+
+Covers the first releases up to 0.1.104.
+
+### Added
+
+- Commit messages from OpenRouter, Ollama and any OpenAI-compatible API, with interactive provider setup.
+- Version management: `--version-file`, `--version-iterate`, `--version-cargo`, `--version-npm` and `--version-github`.
+- Prebuilt binaries for Linux, macOS and Windows, the npm package and a Homebrew formula.
+
+[Unreleased]: https://github.com/suenot/aicommit/compare/v0.1.144...HEAD
+[0.1.144]: https://github.com/suenot/aicommit/compare/v0.1.143...v0.1.144
+[0.1.143]: https://github.com/suenot/aicommit/compare/v0.1.139...v0.1.143
+[0.1.139]: https://github.com/suenot/aicommit/compare/v0.1.138...v0.1.139
+[0.1.138]: https://github.com/suenot/aicommit/compare/v0.1.134...v0.1.138
+[0.1.134]: https://github.com/suenot/aicommit/compare/v0.1.127...v0.1.134
+[0.1.127]: https://github.com/suenot/aicommit/compare/v0.1.122...v0.1.127
+[0.1.122]: https://github.com/suenot/aicommit/compare/v0.1.104...v0.1.122
+[0.1.104]: https://github.com/suenot/aicommit/releases/tag/v0.1.104

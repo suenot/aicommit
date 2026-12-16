@@ -128,6 +128,14 @@ For Rust users, you can install using cargo:
 cargo install aicommit
 ```
 
+With Homebrew on macOS or Linux:
+
+```
+brew install suenot/tap/aicommit
+```
+
+Each [GitHub release](https://github.com/suenot/aicommit/releases) also has prebuilt binaries for Linux, macOS and Windows (x86_64 and ARM64), `.deb` and `.rpm` packages, and a `SHA256SUMS` file.
+
 ## Quick Start
 
 1. **Set up a provider:**
