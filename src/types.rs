@@ -375,7 +375,17 @@ pub struct UsageInfo {
 #[derive(Debug, Deserialize)]
 pub struct OpenRouterResponse {
     pub choices: Vec<OpenRouterChoice>,
+    /// Some OpenAI-compatible servers send no usage block, `null`, or only part of it.
+    #[serde(default, deserialize_with = "null_as_default")]
     pub usage: OpenRouterUsage,
+}
+
+fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 // From: 024_struct_OpenRouterChoice.rs
@@ -412,11 +422,23 @@ impl OpenRouterMessage {
 }
 
 // From: 026_struct_OpenRouterUsage.rs
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
 pub struct OpenRouterUsage {
     pub prompt_tokens: i32,
     pub completion_tokens: i32,
     pub total_tokens: i32,
+}
+
+impl OpenRouterUsage {
+    /// `total_tokens`, or prompt + completion when the server left it out.
+    pub fn total(&self) -> i32 {
+        if self.total_tokens > 0 {
+            self.total_tokens
+        } else {
+            self.prompt_tokens + self.completion_tokens
+        }
+    }
 }
 
 // From: 014_enum_ProviderConfig.rs
@@ -892,3 +914,27 @@ nbproject/
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn response_without_usage_parses() {
+        let base = r#""choices":[{"message":{"role":"assistant","content":"fix: x"}}]"#;
+        for (body, total) in [
+            (format!("{{{}}}", base), 0),
+            (format!("{{{},\"usage\":null}}", base), 0),
+            (format!("{{{},\"usage\":{{\"prompt_tokens\":7,\"completion_tokens\":3}}}}", base), 10),
+        ] {
+            let r: OpenRouterResponse = serde_json::from_str(&body).unwrap_or_else(|e| panic!("{}: {}", body, e));
+            assert_eq!(r.choices.len(), 1);
+            assert_eq!(r.usage.total(), total, "{}", body);
+        }
+        let full: OpenRouterResponse = serde_json::from_str(&format!(
+            "{{{},\"usage\":{{\"prompt_tokens\":7,\"completion_tokens\":3,\"total_tokens\":12}}}}",
+            base
+        ))
+        .unwrap();
+        assert_eq!(full.usage.total(), 12);
+    }
+}
