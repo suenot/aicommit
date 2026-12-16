@@ -4,6 +4,15 @@ All notable changes to aicommit are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+
+- Every git call runs git directly instead of through `sh -c`, so aicommit no longer needs a POSIX shell on PATH. On Windows it works without Git Bash's tools on PATH; CI now checks this on every platform with an end-to-end run against a mock API.
+- Watch mode commits files whose names hold quotes, spaces or non-ASCII characters. Before, `git ls-files` printed such names quoted and `git add` could not find them.
+
+### Security
+
+- Watch mode no longer passes file names through a shell. In earlier versions a file named like `x$(command).txt` in the working tree made `--watch` run that command. Update if you use `--watch`.
+
 ## [0.3.0] - 2026-12-17
 
 ### Added

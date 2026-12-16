@@ -15,9 +15,8 @@ use crate::providers::select_provider;
 /// Get the HTTPS URL of a git remote. Converts SSH URLs to HTTPS format.
 /// Returns None if the remote URL cannot be determined.
 fn get_remote_https_url(remote_name: &str) -> Option<String> {
-    let output = Command::new("sh")
-        .arg("-c")
-        .arg(format!("git remote get-url {}", remote_name))
+    let output = Command::new("git")
+        .args(["remote", "get-url", remote_name])
         .output()
         .ok()?;
 
@@ -149,9 +148,10 @@ pub async fn watch_and_commit(config: &Config, cli: &Cli) -> Result<(), String> 
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         
         // Get list of modified files
-        let output = Command::new("sh")
-            .arg("-c")
-            .arg("git ls-files -m -o --exclude-standard")
+        let output = Command::new("git")
+            // -z: names come NUL-separated and unquoted, so names with quotes,
+            // spaces or non-ASCII characters reach git add unchanged.
+            .args(["ls-files", "-z", "-m", "-o", "--exclude-standard"])
             .output()
             .map_err(|e| format!("Failed to check modified files: {}", e))?;
 
@@ -160,7 +160,8 @@ pub async fn watch_and_commit(config: &Config, cli: &Cli) -> Result<(), String> 
         }
 
         let modified_files = String::from_utf8_lossy(&output.stdout)
-            .lines()
+            .split('\0')
+            .filter(|s| !s.is_empty())
             .map(|s| s.to_string())
             .collect::<Vec<String>>();
 
@@ -169,9 +170,9 @@ pub async fn watch_and_commit(config: &Config, cli: &Cli) -> Result<(), String> 
             for file in &modified_files {
                 // Проверяем, действительно ли содержимое файла изменилось
                 // Получаем хеш содержимого файла
-                let hash_output = Command::new("sh")
-                    .arg("-c")
-                    .arg(&format!("git hash-object \"{}\"", file.replace("\"", "\\\"")))
+                let hash_output = Command::new("git")
+                    .args(["hash-object", "--"])
+                    .arg(file)
                     .output();
                 
                 match hash_output {
@@ -213,9 +214,9 @@ pub async fn watch_and_commit(config: &Config, cli: &Cli) -> Result<(), String> 
                                 }
                             } else {
                                 // If no wait-for-edit delay specified, immediately add the file
-                                let git_add = Command::new("sh")
-                                    .arg("-c")
-                                    .arg(&format!("git add \"{}\"", file.replace("\"", "\\\"")))
+                                let git_add = Command::new("git")
+                                    .args(["add", "--"])
+                                    .arg(file)
                                     .output()
                                     .map_err(|e| format!("Failed to add file: {}", e))?;
 
@@ -261,9 +262,9 @@ pub async fn watch_and_commit(config: &Config, cli: &Cli) -> Result<(), String> 
                                 waiting_files.insert(file.clone(), std::time::Instant::now());
                             }
                         } else {
-                            let git_add = Command::new("sh")
-                                .arg("-c")
-                                .arg(&format!("git add \"{}\"", file.replace("\"", "\\\"")))
+                            let git_add = Command::new("git")
+                                .args(["add", "--"])
+                                .arg(file)
                                 .output()
                                 .map_err(|e| format!("Failed to add file: {}", e))?;
 
@@ -307,9 +308,9 @@ pub async fn watch_and_commit(config: &Config, cli: &Cli) -> Result<(), String> 
                 for file in &files_to_commit {
                     println!("File ready for commit: {} (stable for {:?})", file, delay);
                     
-                    let git_add = Command::new("sh")
-                        .arg("-c")
-                        .arg(&format!("git add \"{}\"", file.replace("\"", "\\\"")))
+                    let git_add = Command::new("git")
+                        .args(["add", "--"])
+                        .arg(file)
                         .output()
                         .map_err(|e| format!("Failed to add file: {}", e))?;
 
@@ -330,9 +331,9 @@ pub async fn watch_and_commit(config: &Config, cli: &Cli) -> Result<(), String> 
                                 for file in files_to_commit {
                                     waiting_files.remove(&file);
                                     // Также обновляем хеш после коммита
-                                    if let Ok(output) = Command::new("sh")
-                                        .arg("-c")
-                                        .arg(&format!("git hash-object \"{}\"", file.replace("\"", "\\\"")))
+                                    if let Ok(output) = Command::new("git")
+                                        .args(["hash-object", "--"])
+                                        .arg(&file)
                                         .output() {
                                         if output.status.success() {
                                             let new_hash = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -354,9 +355,8 @@ pub async fn watch_and_commit(config: &Config, cli: &Cli) -> Result<(), String> 
 // From: 030_function_get_git_diff.rs
 pub fn get_git_diff(cli: &Cli) -> Result<String, String> {
     // First check if current directory is a git repository
-    let is_git_repo = Command::new("sh")
-        .arg("-c")
-        .arg("git rev-parse --is-inside-work-tree")
+    let is_git_repo = Command::new("git")
+        .args(["rev-parse", "--is-inside-work-tree"])
         .output()
         .map(|output| output.status.success())
         .unwrap_or(false);
@@ -366,9 +366,8 @@ pub fn get_git_diff(cli: &Cli) -> Result<String, String> {
     }
 
     // Check for unstaged changes first
-    let status_output = Command::new("sh")
-        .arg("-c")
-        .arg("git status --porcelain")
+    let status_output = Command::new("git")
+        .args(["status", "--porcelain"])
         .output()
         .map_err(|e| format!("Failed to execute git status: {}", e))?;
 
@@ -380,9 +379,8 @@ pub fn get_git_diff(cli: &Cli) -> Result<String, String> {
         line.starts_with("MM") || // Modified and staged with new modifications
         line.starts_with("??")    // Untracked files
     }) {
-        let add_output = Command::new("sh")
-            .arg("-c")
-            .arg("git add .")
+        let add_output = Command::new("git")
+            .args(["add", "."])
             .output()
             .map_err(|e| format!("Failed to execute git add: {}", e))?;
 
@@ -397,12 +395,11 @@ pub fn get_git_diff(cli: &Cli) -> Result<String, String> {
 
     // Try to get diff of staged changes. Without a commit to make (--dry-run,
     // --clipboard), fall back to unstaged changes when nothing is staged.
-    let diff_cmd = if cli.dry_run || cli.clipboard {
+    let diff_args: &[&str] = if cli.dry_run || cli.clipboard {
         // For dry run, try to get changes in a more robust way
         // First try --cached, and if it fails, try without --cached
-        match Command::new("sh")
-            .arg("-c")
-            .arg("git diff --cached")
+        match Command::new("git")
+            .args(["diff", "--cached"])
             .output() {
                 Ok(output) if output.status.success() => {
                     let diff = String::from_utf8_lossy(&output.stdout).to_string();
@@ -410,19 +407,18 @@ pub fn get_git_diff(cli: &Cli) -> Result<String, String> {
                         return Ok(diff);
                     }
                     // If no staged changes, fall back to unstaged changes
-                    "git diff"
+                    &["diff"]
                 },
-                _ => "git diff" // Fall back to unstaged changes
+                _ => &["diff"] // Fall back to unstaged changes
             }
     } else {
-        "git diff --cached"
+        &["diff", "--cached"]
     };
 
-    let diff_output = Command::new("sh")
-        .arg("-c")
-        .arg(diff_cmd)
+    let diff_output = Command::new("git")
+        .args(diff_args)
         .output()
-        .map_err(|e| format!("Failed to execute {}: {}", diff_cmd, e))?;
+        .map_err(|e| format!("Failed to execute git {}: {}", diff_args.join(" "), e))?;
 
     if !diff_output.status.success() {
         return Err(format!("Git diff command failed: {}", String::from_utf8_lossy(&diff_output.stderr)));
@@ -614,9 +610,8 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
 
     // Stage version changes if any version flags were used
     if cli.version_iterate || cli.version_cargo || cli.version_npm || cli.version_github {
-        let add_output = Command::new("sh")
-            .arg("-c")
-            .arg("git add .")
+        let add_output = Command::new("git")
+            .args(["add", "."])
             .output()
             .map_err(|e| format!("Failed to execute git add: {}", e))?;
 
@@ -713,18 +708,17 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
     // Pull changes if --pull flag is set
     if cli.pull {
         // Проверяем, имеет ли текущая ветка upstream
-        let check_upstream = Command::new("sh")
-            .arg("-c")
-            .arg("git rev-parse --abbrev-ref --symbolic-full-name @{upstream} 2>/dev/null || echo \"\"")
+        let check_upstream = Command::new("git")
+            .args(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])
             .output()
             .map_err(|e| format!("Failed to check upstream branch: {}", e))?;
 
-        let has_upstream = !String::from_utf8_lossy(&check_upstream.stdout).trim().is_empty();
+        let has_upstream = check_upstream.status.success()
+            && !String::from_utf8_lossy(&check_upstream.stdout).trim().is_empty();
 
         // Получаем имя текущей ветки
-        let branch_output = Command::new("sh")
-            .arg("-c")
-            .arg("git rev-parse --abbrev-ref HEAD")
+        let branch_output = Command::new("git")
+            .args(["rev-parse", "--abbrev-ref", "HEAD"])
             .output()
             .map_err(|e| format!("Failed to get current branch name: {}", e))?;
 
@@ -732,16 +726,14 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
 
         if !has_upstream {
             // Проверяем существование удаленной ветки
-            let remote_branch_check = Command::new("sh")
-                .arg("-c")
-                .arg(format!("git ls-remote --heads origin {} | wc -l", branch_name))
+            let remote_branch_check = Command::new("git")
+                .args(["ls-remote", "--heads", "origin"])
+                .arg(format!("refs/heads/{}", branch_name))
                 .output()
                 .map_err(|e| format!("Failed to check remote branch: {}", e))?;
 
-            let remote_branch_exists = String::from_utf8_lossy(&remote_branch_check.stdout)
-                .trim()
-                .parse::<i32>()
-                .unwrap_or(0) > 0;
+            let remote_branch_exists = remote_branch_check.status.success()
+                && !String::from_utf8_lossy(&remote_branch_check.stdout).trim().is_empty();
 
             if remote_branch_exists {
                 // Настраиваем upstream для существующей удаленной ветки
@@ -749,9 +741,10 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
                     .map(|url| format!(" ({})", url))
                     .unwrap_or_default();
                 println!("Setting upstream for branch '{}' to 'origin/{}'{}", branch_name, branch_name, remote_url_info);
-                let set_upstream = Command::new("sh")
-                    .arg("-c")
-                    .arg(format!("git branch --set-upstream-to=origin/{} {}", branch_name, branch_name))
+                let set_upstream = Command::new("git")
+                    .arg("branch")
+                    .arg(format!("--set-upstream-to=origin/{}", branch_name))
+                    .arg(&branch_name)
                     .output()
                     .map_err(|e| format!("Failed to set upstream: {}", e))?;
 
@@ -765,9 +758,8 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
             }
         }
 
-        let pull_output = Command::new("sh")
-            .arg("-c")
-            .arg("git pull --no-rebase --no-edit")
+        let pull_output = Command::new("git")
+            .args(["pull", "--no-rebase", "--no-edit"])
             .output()
             .map_err(|e| format!("Failed to execute git pull: {}", e))?;
 
@@ -786,9 +778,8 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
     // Push changes if --push or --push-all flag is set
     if cli.push || cli.push_all {
         // Получаем имя текущей ветки
-        let branch_output = Command::new("sh")
-            .arg("-c")
-            .arg("git rev-parse --abbrev-ref HEAD")
+        let branch_output = Command::new("git")
+            .args(["rev-parse", "--abbrev-ref", "HEAD"])
             .output()
             .map_err(|e| format!("Failed to get current branch name: {}", e))?;
 
@@ -796,9 +787,8 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
 
         // Determine which remotes to push to
         let remotes: Vec<String> = if cli.push_all {
-            let remotes_output = Command::new("sh")
-                .arg("-c")
-                .arg("git remote")
+            let remotes_output = Command::new("git")
+                .arg("remote")
                 .output()
                 .map_err(|e| format!("Failed to list git remotes: {}", e))?;
 
@@ -813,32 +803,29 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
 
         for remote in &remotes {
             // Проверяем, имеет ли текущая ветка upstream для данного remote
-            let check_upstream = Command::new("sh")
-                .arg("-c")
-                .arg(format!("git rev-parse --abbrev-ref --symbolic-full-name @{{upstream}} 2>/dev/null | grep -q '^{}/{}$' && echo ok || echo \"\"", remote, branch_name))
+            let check_upstream = Command::new("git")
+                .args(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])
                 .output()
                 .map_err(|e| format!("Failed to check upstream branch: {}", e))?;
 
-            let has_upstream_for_remote = String::from_utf8_lossy(&check_upstream.stdout).trim() == "ok";
+            let has_upstream_for_remote = check_upstream.status.success()
+                && String::from_utf8_lossy(&check_upstream.stdout).trim() == format!("{}/{}", remote, branch_name);
 
             let remote_url_info = get_remote_https_url(remote)
                 .map(|url| format!(" ({})", url))
                 .unwrap_or_default();
 
-            let push_cmd = if has_upstream_for_remote || remotes.len() > 1 {
+            let push_args: Vec<&str> = if has_upstream_for_remote || remotes.len() > 1 {
                 // For multi-remote or when upstream exists, push explicitly to the remote
-                format!("git push {} {}", remote, branch_name)
-            } else if !has_upstream_for_remote {
+                vec!["push", remote.as_str(), branch_name.as_str()]
+            } else {
                 // Single remote without upstream — set it up
                 println!("Setting upstream for branch '{}' to '{}/{}'{}", branch_name, remote, branch_name, remote_url_info);
-                format!("git push --set-upstream {} {}", remote, branch_name)
-            } else {
-                "git push".to_string()
+                vec!["push", "--set-upstream", remote.as_str(), branch_name.as_str()]
             };
 
-            let push_output = Command::new("sh")
-                .arg("-c")
-                .arg(&push_cmd)
+            let push_output = Command::new("git")
+                .args(&push_args)
                 .output()
                 .map_err(|e| format!("Failed to execute git push to {}: {}", remote, e))?;
 

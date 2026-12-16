@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""End-to-end check of the git calls aicommit makes, on a throwaway repository.
+
+The built binary talks to a local mock of an OpenAI-compatible API, so no
+network access or real provider is needed. On Windows the directories that
+hold sh.exe are removed from PATH first: aicommit must run git directly, not
+through a POSIX shell (issue #92).
+
+Usage: python .github/scripts/e2e_git.py target/debug/aicommit
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+MESSAGE = "feat: add files with unusual names"
+# Characters a shell would treat as syntax. A double quote is left out:
+# Windows does not allow it in file names.
+NAMES = ["two  spaces.txt", "x$(touch PWNED).txt", "semi;colon & amp.txt", "it's.txt", "файл.txt"]
+WINDOWS = os.name == "nt"
+
+
+class MockApi(BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        body = json.dumps({"choices": [{"message": {"role": "assistant", "content": MESSAGE}}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+def path_without_shell():
+    """PATH with every directory that holds sh.exe removed, git still reachable."""
+    git = shutil.which("git")
+    parts = [p for p in os.environ["PATH"].split(os.pathsep) if p and not (Path(p) / "sh.exe").exists()]
+    if not shutil.which("git", path=os.pathsep.join(parts)):
+        # Git for Windows keeps a git.exe without the POSIX tools in Git\cmd.
+        parts.append(str(Path(git).resolve().parent.parent / "cmd"))
+    path = os.pathsep.join(parts)
+    if not shutil.which("git", path=path):
+        sys.exit("cannot keep git on PATH without sh.exe")
+    if shutil.which("sh", path=path) or shutil.which("bash", path=path):
+        sys.exit("sh is still on PATH")
+    return path
+
+
+def main():
+    binary = Path(sys.argv[1]).resolve()
+    if WINDOWS and binary.suffix != ".exe":
+        binary = binary.with_suffix(".exe")
+
+    server = HTTPServer(("127.0.0.1", 0), MockApi)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    config = {
+        "providers": [{"OpenAICompatible": {
+            "id": "e2e", "provider": "openai_compatible", "api_key": "e2e",
+            "api_url": "http://127.0.0.1:%d/v1/chat/completions" % server.server_port,
+            "model": "e2e", "max_tokens": 200, "temperature": 0.2,
+        }}],
+        "active_provider": "e2e",
+    }
+
+    tmp = Path(tempfile.mkdtemp(prefix="aicommit-e2e-"))
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    if WINDOWS:
+        # aicommit finds its config through the Windows profile folder, which
+        # environment variables do not change, so only a CI runner may be used.
+        if os.environ.get("CI") != "true":
+            sys.exit("on Windows this check runs only in CI: it writes ~/.aicommit.json")
+        config_path = Path(os.environ["USERPROFILE"]) / ".aicommit.json"
+        if config_path.exists():
+            sys.exit("%s already exists" % config_path)
+        env["PATH"] = path_without_shell()
+    else:
+        env["HOME"] = str(tmp / "home")
+        config_path = tmp / "home" / ".aicommit.json"
+        config_path.parent.mkdir()
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+
+    def git(*args, cwd):
+        return subprocess.run(["git", *args], cwd=cwd, env=env, check=True,
+                              capture_output=True, encoding="utf-8").stdout.strip()
+
+    def aicommit(*args, cwd):
+        run = subprocess.run([str(binary), "--no-gitignore-check", *args], cwd=cwd, env=env,
+                             capture_output=True, encoding="utf-8", errors="replace")
+        if run.returncode != 0:
+            sys.exit("aicommit %s failed (exit %d):\n%s%s" % (" ".join(args), run.returncode, run.stdout, run.stderr))
+
+    def check(ok, what):
+        print(("ok    " if ok else "FAIL  ") + what)
+        if not ok:
+            sys.exit(1)
+
+    try:
+        origin, repo, other = tmp / "origin.git", tmp / "repo", tmp / "other"
+        git("init", "-q", "--bare", "-b", "main", str(origin), cwd=tmp)
+        git("init", "-q", "-b", "main", str(repo), cwd=tmp)
+        for key, value in [("user.name", "e2e"), ("user.email", "e2e@example.com"), ("commit.gpgsign", "false")]:
+            git("config", key, value, cwd=repo)
+        git("remote", "add", "origin", str(origin), cwd=repo)
+        (repo / "README.md").write_text("e2e\n", encoding="utf-8")
+        git("add", "README.md", cwd=repo)
+        git("commit", "-q", "-m", "chore: init", cwd=repo)
+
+        # --add --push: stage everything, commit, set the upstream and push.
+        for name in NAMES:
+            (repo / name).write_text(name + "\n", encoding="utf-8")
+        aicommit("--add", "--push", cwd=repo)
+        check(git("log", "-1", "--format=%s", cwd=repo) == MESSAGE, "commit made with the generated message")
+        tracked = set(git("ls-files", "-z", cwd=repo).split("\0"))
+        check(all(name in tracked for name in NAMES), "file names with spaces, quotes and shell syntax committed as is")
+        check(not (repo / "PWNED").exists() and "PWNED" not in tracked, "no shell ran a file name")
+        check(git("rev-parse", "@{upstream}", cwd=repo) == git("rev-parse", "HEAD", cwd=repo), "upstream set and pushed")
+
+        # --pull: a commit from another clone is merged before the push.
+        git("clone", "-q", str(origin), str(other), cwd=tmp)
+        for key, value in [("user.name", "e2e"), ("user.email", "e2e@example.com"), ("commit.gpgsign", "false")]:
+            git("config", key, value, cwd=other)
+        (other / "from-other.txt").write_text("other\n", encoding="utf-8")
+        git("add", "from-other.txt", cwd=other)
+        git("commit", "-q", "-m", "chore: from other", cwd=other)
+        git("push", "-q", "origin", "main", cwd=other)
+        (repo / "local.txt").write_text("local\n", encoding="utf-8")
+        aicommit("--add", "--pull", "--push", cwd=repo)
+        check((repo / "from-other.txt").exists(), "remote commit pulled")
+        check(git("rev-parse", "origin/main", cwd=repo) == git("rev-parse", "HEAD", cwd=repo), "merge pushed")
+
+        # --amend: the last commit is replaced, not added to.
+        count = git("rev-list", "--count", "HEAD", cwd=repo)
+        (repo / "local.txt").write_text("local, amended\n", encoding="utf-8")
+        aicommit("--add", "--amend", cwd=repo)
+        check(git("rev-list", "--count", "HEAD", cwd=repo) == count, "amend keeps the commit count")
+        check(git("status", "--porcelain", cwd=repo) == "", "amend committed the change")
+    finally:
+        server.shutdown()
+        config_path.unlink(missing_ok=True)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

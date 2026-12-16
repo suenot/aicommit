@@ -33,3 +33,10 @@ jobs:
         run: cargo build --locked
       - name: Test
         run: cargo test --locked
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Runs the built binary against a mock API on a throwaway repository.
+      # On Windows sh.exe is taken off PATH: aicommit must not need a shell.
+      - name: End-to-end git check
+        run: python .github/scripts/e2e_git.py target/debug/aicommit
