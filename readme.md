@@ -23,7 +23,8 @@ A CLI tool that generates concise and descriptive git commit messages using LLMs
 - ✅ Automatically stages changes with `--add` option
 - ✅ Pushes commits automatically with `--push`
 - ✅ Push to all remotes at once with `--push-all` (github, gitlab, etc.)
-- ✅ Interactive mode with `--dry-run`
+- ✅ Interactive mode with `--generate`: pick one of several messages, edit it in `$EDITOR` or regenerate it with extra context ([details](#interactive-mode))
+- ✅ Preview a message with `--dry-run`
 - ✅ Watch mode with `--watch`
 - ✅ Verbose mode with `--verbose`
 - ✅ Version control helpers:
@@ -248,6 +249,15 @@ vsce package
 Once installed, you can generate commit messages directly from the Source Control view in VS Code by clicking the "AICommit: Generate Commit Message" button.
 
 See the [VS Code Extension README](./vscode-extension/README.md) for more details.
+
+## Interactive mode
+
+```bash
+aicommit -g      # one message, then: Commit, Edit in $EDITOR, Regenerate, Add context and regenerate, Cancel
+aicommit -g 3    # three different messages to pick from (one request each)
+```
+
+`--generate` (`-g`) takes 1 to 5 messages. **Regenerate** asks for messages that differ from the ones shown; **Add context and regenerate** asks what changed and why and adds it to the prompt. It needs a terminal; in scripts use `--dry-run`, which only prints a message. Details: [Interactive and Dry-run Modes](https://suenot.github.io/aicommit/wiki/command-reference/interactive_dry-run-mode/).
 
 ## Commit Message Options
 

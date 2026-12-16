@@ -13,7 +13,7 @@ use crate::providers::{setup_openrouter_provider, setup_openai_compatible_provid
 use crate::settings::{MessageSettings, NetworkSettings};
 
 // From: 000_struct_Cli.rs
-#[derive(Parser, Debug)]
+#[derive(Parser, Debug, Clone)]
 #[command(name = "aicommit")]
 #[command(about = "A CLI tool that generates concise and descriptive git commit messages using LLMs", long_about = None)]
 #[command(disable_help_flag = true)]
@@ -242,6 +242,18 @@ pub struct Cli {
     /// Request timeout in seconds
     #[arg(long = "timeout")]
     pub timeout: Option<u64>,
+
+    /// Generate N messages (1-5), then commit, edit, regenerate or add context
+    #[arg(
+        short = 'g',
+        long = "generate",
+        num_args = 0..=1,
+        default_missing_value = "1",
+        value_name = "N",
+        value_parser = clap::value_parser!(u8).range(1..=5),
+        conflicts_with_all = ["dry_run", "watch", "github_action"]
+    )]
+    pub generate: Option<u8>,
 
     /// Analyze commits from GitHub event and suggest improved messages
     #[arg(long = "analyze-commits")]

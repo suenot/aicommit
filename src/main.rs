@@ -20,6 +20,7 @@ mod gitmoji;
 mod prompt;
 mod http;
 mod settings;
+mod interactive;
 
 // Use declarations from our modules
 use types::*;
@@ -197,7 +198,9 @@ async fn main() -> Result<(), String> {
             println!("  --version-cargo       Synchronize version with Cargo.toml");
             println!("  --version-npm         Synchronize version with package.json");
             println!("  --version-github      Update version on GitHub");
-            println!("  --dry-run             Interactive commit message generation");
+            println!("  -g, --generate[=N]    Generate N messages (1-5, default 1), then commit, edit in");
+            println!("                        $EDITOR, regenerate or add context and regenerate");
+            println!("  --dry-run             Print a generated message without committing");
             println!("  --pull                Pull changes before commit");
             println!("  --push                Automatically push changes after commit");
             println!("  --push-all            Push changes to all configured remotes");
@@ -253,6 +256,7 @@ async fn main() -> Result<(), String> {
             println!("  aicommit --set=<ID>");
             println!("  aicommit --version-file=version.txt --version-iterate");
             println!("  aicommit --watch");
+            println!("  aicommit -g 3");
             println!("  aicommit --gitmoji --why");
             println!("  aicommit --locale=ru --one-line");
             println!("  aicommit --provider=ollama --model=qwen3");
@@ -507,42 +511,8 @@ async fn dry_run(cli: &Cli) -> Result<String, String> {
     };
     
     // Generate commit message
-    let (message, _) = {
-        let active_provider = providers::select_provider(&config, cli)?;
-
-        let mut attempt_count = 0;
-        loop {
-            if attempt_count > 0 {
-                eprintln!("Retry attempt {} of {}", attempt_count + 1, config.retry_attempts);
-                tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
-            }
-
-            let result = match &active_provider {
-                ProviderConfig::OpenRouter(c) => generate_openrouter_commit_message(c, &diff, cli).await,
-                ProviderConfig::Ollama(c) => generate_ollama_commit_message(c, &diff, cli).await,
-                ProviderConfig::OpenAICompatible(c) => generate_openai_compatible_commit_message(c, &diff, cli).await,
-                ProviderConfig::SimpleFreeOpenRouter(c) => {
-                    let mut c_clone = c.clone();
-                    let result = generate_simple_free_commit_message(&mut c_clone, &diff, cli).await;
-                    // We don't need to save failed models in dry-run mode
-                    result
-                },
-                ProviderConfig::ClaudeCode(c) => generate_claude_code_commit_message(c, &diff, cli).await,
-                ProviderConfig::OpenCode(c) => generate_opencode_commit_message(c, &diff, cli).await,
-            };
-
-            match result {
-                Ok(result) => break result,
-                Err(e) => {
-                    eprintln!("Attempt {} failed: {}", attempt_count + 1, e);
-                    attempt_count += 1;
-                    if attempt_count >= config.retry_attempts {
-                        return Err(format!("Failed to generate commit message after {} attempts. Last error: {}", config.retry_attempts, e));
-                    }
-                }
-            }
-        }
-    };
+    let active_provider = providers::select_provider(&config, cli)?;
+    let (message, _) = git::generate_with_retry(&config, &active_provider, &diff, cli).await?;
 
     // Final validation before returning in dry-run mode
     if message.trim().is_empty() {

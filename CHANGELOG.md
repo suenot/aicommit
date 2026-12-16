@@ -4,6 +4,15 @@ All notable changes to aicommit are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+
+- Interactive mode: `--generate [N]` (`-g`) shows 1 to 5 messages, then lets you commit one, edit it in `$EDITOR`, regenerate (the model is told which messages to avoid), or add context and regenerate. It needs a terminal; `--dry-run` stays the way to print a message in scripts.
+
+### Changed
+
+- `--dry-run` and normal mode share one retry routine, and retry notes go to stderr in both.
+- `--help` describes `--dry-run` as what it is: it prints a message and commits nothing.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added
