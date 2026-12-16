@@ -96,6 +96,7 @@ def main():
                              capture_output=True, encoding="utf-8", errors="replace")
         if run.returncode != 0:
             sys.exit("aicommit %s failed (exit %d):\n%s%s" % (" ".join(args), run.returncode, run.stdout, run.stderr))
+        return run.stdout
 
     def check(ok, what):
         print(("ok    " if ok else "FAIL  ") + what)
@@ -142,6 +143,16 @@ def main():
         aicommit("--add", "--amend", cwd=repo)
         check(git("rev-list", "--count", "HEAD", cwd=repo) == count, "amend keeps the commit count")
         check(git("status", "--porcelain", cwd=repo) == "", "amend committed the change")
+
+        # stdout holds only the message: scripts and the prepare-commit-msg hook read it.
+        (repo / "local.txt").write_text("local, hook\n", encoding="utf-8")
+        check(aicommit("--dry-run", cwd=repo).splitlines() == [MESSAGE], "--dry-run prints only the message")
+        check(aicommit("--last", cwd=repo).splitlines() == [MESSAGE], "--last prints only the message")
+        aicommit("--hook=install", cwd=repo)
+        git("add", "local.txt", cwd=repo)
+        hook_env = dict(env, GIT_EDITOR="true", PATH=str(binary.parent) + os.pathsep + env["PATH"])
+        subprocess.run(["git", "commit", "-q"], cwd=repo, env=hook_env, check=True, capture_output=True)
+        check(git("log", "-1", "--format=%B", cwd=repo) == MESSAGE, "the hook writes only the message")
     finally:
         server.shutdown()
         config_path.unlink(missing_ok=True)
