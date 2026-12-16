@@ -18,7 +18,7 @@
 8. [Performance Benefits](#performance-benefits)
 
 ## Introduction
-This document provides detailed information about the model management commands in the aicommit tool, including `--jail-model`, `--unjail-model`, `--blacklist-model`, and utilities for listing available models. It explains how the model jail and blacklist systems track failed models and prevent repeated usage attempts. The document also covers the in-memory tracking and persistence mechanism in src/main.rs, referencing ModelStats and Config structures. Additionally, it describes how `get_free_models.py` populates openrouter_models/free_models.json and its role in Simple Free mode. Examples such as `aicommit --jail-model claude-3-haiku` and `aicommit --list-models` are provided. Troubleshooting steps for stuck models, clearing state, and syncing with updated provider catalogs are addressed. Finally, the performance benefits of avoiding failing models and reducing API error overhead are discussed.
+This document provides detailed information about the model management commands in the aicommit tool, `--jail-status`, `--unjail` and `--unjail-all`. aicommit jails and blacklists failing models by itself; no command jails a model by hand. It explains how the model jail and blacklist systems track failed models and prevent repeated usage attempts. The document also covers the in-memory tracking and persistence mechanism in src/main.rs, referencing ModelStats and Config structures. Additionally, it describes how `get_free_models.py` populates openrouter_models/free_models.json and its role in Simple Free mode. Examples such as `aicommit --jail-status` and `aicommit --unjail <model-id>` are provided. Troubleshooting steps for stuck models, clearing state, and syncing with updated provider catalogs are addressed. Finally, the performance benefits of avoiding failing models and reducing API error overhead are discussed.
 
 ## Model Management Commands
 
@@ -46,8 +46,8 @@ E --> H[Reset All Model States]
 - [main.rs](file://src/main.rs#L247-L257)
 - [readme.md](file://readme.md#L238-L287)
 
-### List Models Command
-While not explicitly mentioned in the code, the concept of listing available models is supported through the `get_free_models.py` script, which fetches and displays information about free models from OpenRouter.
+### Listing Models
+aicommit has no command that lists models. `--jail-status` shows the models it tracks and their state, and the `bin/get_free_models.py` script fetches the list of free models from OpenRouter.
 
 ## Model Jail and Blacklist Systems
 
@@ -190,11 +190,8 @@ aicommit-->>User : Display commit message
 
 The following examples demonstrate the usage of model management commands in the aicommit tool:
 
-### Jail Model Example
-To jail a specific model, preventing its use for a period of time:
-```bash
-aicommit --jail-model claude-3-haiku
-```
+### Jailing a Model
+No command jails a model by hand. aicommit jails a model after repeated failures, for longer each time it returns to jail, and blacklists a model that keeps failing (see [Model Jail and Blacklist Systems](#model-jail-and-blacklist-systems)).
 
 ### Unjail Model Example
 To release a specific model from jail or blacklist:

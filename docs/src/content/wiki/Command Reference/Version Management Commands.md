@@ -19,7 +19,7 @@
 8. [Best Practices for Release Automation](#best-practices-for-release-automation)
 
 ## Introduction
-The aicommit tool provides comprehensive version management capabilities that enable synchronized version updates across multiple package managers and repository systems. This documentation details the implementation and usage of version management commands including `--version-bump`, `--version-file`, `--sync-cargo`, and related flags. The system ensures consistent versioning across Cargo.toml, package.json, and GitHub tags through a coordinated workflow that maintains version integrity and prevents drift between different package management systems.
+The aicommit tool provides comprehensive version management capabilities that enable synchronized version updates across multiple package managers and repository systems. This documentation details the implementation and usage of version management commands `--version-file`, `--version-iterate`, `--version-cargo`, `--version-npm` and `--version-github`. The system ensures consistent versioning across Cargo.toml, package.json, and GitHub tags through a coordinated workflow that maintains version integrity and prevents drift between different package management systems.
 
 **Section sources**
 - [readme.md](file://readme.md#L1-L734)

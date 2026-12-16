@@ -23,6 +23,7 @@ All notable changes to aicommit are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- Wiki pages no longer name flags that do not exist (`--configure`, `--list-providers`, `--reset-config`, `--jail-model`, `--unjail-model`, `--blacklist-model`, `--list-models`, `--version-bump`, `--sync-cargo`, `--version-patch`, `--version-minor`, `--version-major`, `--edit-delay`); each now names the real flag or says there is none. The Quick Start table of contents, the footer's Features, Installation and Usage links on wiki pages, and the footer's license link work again.
 - Replies from OpenAI-compatible servers that leave out `usage`, send `"usage": null` or skip `total_tokens` no longer fail with "missing field `total_tokens`". Missing counts are 0, and the cost uses prompt + completion tokens.
 
 ## [0.2.0] - 2026-12-16

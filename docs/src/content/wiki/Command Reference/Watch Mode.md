@@ -17,7 +17,7 @@
 9. [Troubleshooting Common Issues](#troubleshooting-common-issues)
 
 ## Introduction
-The watch mode functionality in aicommit, activated via the `--watch` flag, provides an automated development workflow by continuously monitoring file system changes and automatically generating AI-powered commit messages when modifications are detected. This feature leverages asynchronous event processing through Tokio to efficiently detect changes without blocking the main execution thread. The implementation includes sophisticated delay mechanisms via the `--edit-delay` parameter to prevent premature commits during active editing sessions. This document details the technical architecture, operational flow, and practical applications of this functionality, providing comprehensive guidance for developers and users.
+The watch mode functionality in aicommit, activated via the `--watch` flag, provides an automated development workflow by continuously monitoring file system changes and automatically generating AI-powered commit messages when modifications are detected. This feature leverages asynchronous event processing through Tokio to efficiently detect changes without blocking the main execution thread. The implementation includes sophisticated delay mechanisms via the `--wait-for-edit` parameter to prevent premature commits during active editing sessions. This document details the technical architecture, operational flow, and practical applications of this functionality, providing comprehensive guidance for developers and users.
 
 ## Watch Mode Implementation
 
@@ -59,7 +59,7 @@ The monitoring loop operates with a 500ms sleep interval between checks, balanci
 
 ## Delay Mechanisms and Edit Stabilization
 
-The `--edit-delay` parameter implements a crucial stabilization mechanism that prevents premature commits during active editing sessions. When specified (e.g., `--edit-delay 30s`), the system does not immediately commit upon detecting changes. Instead, it maintains a waiting list of modified files, each with a timestamp of their last modification. The delay duration is parsed from the command-line argument using the `parse_duration` helper function, supporting various time units (seconds, minutes, etc.).
+The `--wait-for-edit` parameter implements a crucial stabilization mechanism that prevents premature commits during active editing sessions. When specified (e.g., `--wait-for-edit 30s`), the system does not immediately commit upon detecting changes. Instead, it maintains a waiting list of modified files, each with a timestamp of their last modification. The delay duration is parsed from the command-line argument using the `parse_duration` helper function, supporting various time units (seconds, minutes, etc.).
 
 When a file is modified, it's added to the waiting list or its timestamp is reset if already present. The system continuously monitors this list, and only when a file has remained unchanged for the full duration of the specified delay will it be committed. This approach accommodates bursty editing patterns where developers might make rapid successive changes across multiple files. The implementation provides real-time feedback by displaying countdown timers showing when files will be ready for commitment, enhancing user experience and predictability.
 
@@ -120,7 +120,7 @@ The auto-push feature includes intelligent handling of network conditions and au
 
 The watch mode implementation balances responsiveness with resource efficiency through several optimization strategies. The 500ms polling interval minimizes CPU usage while maintaining acceptable responsiveness. By leveraging Git's efficient status checking rather than recursive filesystem scanning, the system scales well even in large repositories. However, prolonged monitoring sessions may accumulate memory usage due to the tracking of file hashes and waiting lists, though this overhead remains minimal for typical project sizes.
 
-Network considerations are significant when combined with frequent API calls to LLM providers. The implementation mitigates rate limiting risks by batching changes and respecting the `--edit-delay` stabilization period, which naturally throttles the frequency of commit message generation requests. Users should be aware that extremely short delay values in active development sessions could potentially trigger API rate limits, particularly with cloud-based LLM services. The system's verbose mode can help monitor and diagnose such issues by providing detailed timing and request information.
+Network considerations are significant when combined with frequent API calls to LLM providers. The implementation mitigates rate limiting risks by batching changes and respecting the `--wait-for-edit` stabilization period, which naturally throttles the frequency of commit message generation requests. Users should be aware that extremely short delay values in active development sessions could potentially trigger API rate limits, particularly with cloud-based LLM services. The system's verbose mode can help monitor and diagnose such issues by providing detailed timing and request information.
 
 ## Use Cases
 
@@ -128,7 +128,7 @@ Watch mode excels in continuous development workflows where developers prefer to
 
 ## Troubleshooting Common Issues
 
-Common issues include missed events due to insufficient delay periods or permission problems accessing Git repositories. Users experiencing missed commits should verify that their `--edit-delay` value adequately covers their editing patterns—typically 10-30 seconds for most workflows. Excessive commits often result from editor autosave features creating rapid successive changes; adjusting editor settings or increasing the delay can resolve this. Permission errors may occur if the tool lacks access to the Git repository or configuration files, requiring appropriate file system permissions. Network-related issues with LLM providers can be diagnosed using the `--verbose` flag to inspect API request details and response codes.
+Common issues include missed events due to insufficient delay periods or permission problems accessing Git repositories. Users experiencing missed commits should verify that their `--wait-for-edit` value adequately covers their editing patterns—typically 10-30 seconds for most workflows. Excessive commits often result from editor autosave features creating rapid successive changes; adjusting editor settings or increasing the delay can resolve this. Permission errors may occur if the tool lacks access to the Git repository or configuration files, requiring appropriate file system permissions. Network-related issues with LLM providers can be diagnosed using the `--verbose` flag to inspect API request details and response codes.
 
 **Section sources**
 - [main.rs](file://src/main.rs#L1207-L1500)
