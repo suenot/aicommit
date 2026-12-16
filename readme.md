@@ -261,7 +261,7 @@ These options change how the message is written. They work with every provider.
 | `--locale <lang>` | `AICOMMIT_LOCALE` | `locale` | Language of the description: `ru`, `zh`, `es`, `de`, `fr`, `ja` and others. The type (`feat`, `fix`), paths and identifiers stay as they are. |
 | `--per-file` | `AICOMMIT_PER_FILE` | `per_file` | Add a body with one line per changed file or group of files. |
 | `--one-line` | `AICOMMIT_ONE_LINE` | `one_line` | Force a single line. Any body is dropped. |
-| `--max-length <n>` | `AICOMMIT_MAX_LENGTH` | `max_length` | Maximum subject length (default 72). A longer subject is cut at a word boundary. |
+| `--max-length <n>` | `AICOMMIT_MAX_LENGTH` | `max_length` | Maximum subject length. A longer subject is cut at a word boundary. Without it, the prompt asks for 72 characters, but nothing is cut. |
 | `--template "<tpl>"` | `AICOMMIT_TEMPLATE` | `template` | Wrap the message: `$msg` is the message, `$branch` the branch name, `$issue_id` the issue id taken from the branch name. |
 
 ```bash
@@ -277,7 +277,7 @@ aicommit --template '$msg (#$issue_id)'
 
 The issue id is a Jira-style key (`ABC-42`) or, failing that, the first number in the branch name. When the template needs `$issue_id` and the branch has none, the template is skipped. A template without `$msg` is put before the message as it is.
 
-Reasoning models (OpenAI o-series and GPT-5, DeepSeek R1, QwQ and other "thinking" models) are sent no temperature and at least 4096 output tokens, since they spend tokens on reasoning first. `<think>` blocks are removed from the reply; `--verbose` shows the reasoning.
+With OpenRouter, Simple Free, Ollama and OpenAI-compatible APIs, reasoning models (OpenAI o-series and GPT-5, DeepSeek R1, QwQ and other "thinking" models) are sent no temperature and at least 4096 output tokens, since they spend tokens on reasoning first. Claude Code and OpenCode run their own agent, which sets these parameters itself. `<think>` blocks are removed from every reply; `--verbose` shows the reasoning.
 
 ### Provider, model and key for one run
 
@@ -292,9 +292,9 @@ Simple Free picks its own free model, so `--model` does not apply to it. Claude 
 
 ### Proxy and timeout
 
-`--proxy <url>` (`AICOMMIT_PROXY`, config `network.proxy`) sends API requests through a proxy, for example `http://proxy.corp:8080` or `socks5://127.0.0.1:1080`. Hosts in `NO_PROXY` are still reached directly. Without this option the standard `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` variables apply.
+`--proxy <url>` (`AICOMMIT_PROXY`, config `network.proxy`) sends API requests through a proxy, for example `http://proxy.corp:8080` or `socks5://127.0.0.1:1080`. Hosts in `NO_PROXY` are still reached directly. Claude Code and OpenCode get the proxy as `HTTPS_PROXY`, `HTTP_PROXY` and `ALL_PROXY`. Without this option the standard `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` variables apply.
 
-`--timeout <seconds>` (`AICOMMIT_TIMEOUT`, config `network.timeout_secs`) sets the request timeout. Defaults: 60 seconds, 120 for Ollama, 15 per model for Simple Free.
+`--timeout <seconds>` (`AICOMMIT_TIMEOUT`, config `network.timeout_secs`) sets the request timeout. Defaults: 60 seconds, 120 for Ollama, 15 per model for Simple Free. Claude Code and OpenCode have no default limit; a timeout you set stops them when it runs out.
 
 ### Where settings come from
 
@@ -302,10 +302,10 @@ Each setting is taken from the first place that has it:
 
 1. the command line;
 2. environment variables (`AICOMMIT_*`);
-3. a `.env` file in the repository root (only `AICOMMIT_*` keys are read);
+3. a `.env` file in the repository root (only `AICOMMIT_*` keys are read, except `AICOMMIT_API_KEY` and `AICOMMIT_PROXY`);
 4. `~/.aicommit.json`.
 
-For on/off options, `false`, `0`, `no` or `off` in the environment turns off a setting that the config file turns on. Do not commit a `.env` that holds an API key: keep it in `.gitignore`.
+For on/off options, `false`, `0`, `no` or `off` in the environment turns off a setting that the config file turns on. The API key and the proxy are never read from `.env`: otherwise a repository you clone could swap your account or send your diff through its own proxy.
 
 ## Configuration
 

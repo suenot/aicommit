@@ -134,7 +134,12 @@ const BLACKLIST_RETRY_DAYS: i64 = 7;
 async fn main() -> Result<(), String> {
     let mut cli = Cli::parse();
     // Fill options not given on the command line from env, the project .env and the config file
-    settings::resolve(&mut cli);
+    if let Err(e) = settings::resolve(&mut cli) {
+        if cli.github_action {
+            return output_github_action_error(&cli, &e);
+        }
+        return Err(e);
+    }
 
     // Initialize logging system
     let mut logging_config = LoggingConfig::new();

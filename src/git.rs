@@ -9,7 +9,7 @@ use crate::utils::{get_safe_slice_length, parse_duration, save_simple_free_confi
 use crate::version::{update_version_file, update_cargo_version, update_npm_version, update_github_version};
 use crate::models::{get_available_free_models, fallback_to_preferred_models, find_best_available_model, record_model_failure, record_model_success};
 use crate::ignore::filter_diff_by_ignore_patterns;
-use crate::prompt::{build_prompt, chat_request_body, finish, token_budget, PromptOptions};
+use crate::prompt::{build_prompt, chat_request_body, finish, is_reasoning_model, token_budget, PromptOptions};
 use crate::providers::select_provider;
 
 /// Get the HTTPS URL of a git remote. Converts SSH URLs to HTTPS format.
@@ -765,22 +765,97 @@ async fn api_error(response: reqwest::Response) -> String {
 
 /// Runs an agent CLI (claude, opencode) with the prompt as its last argument.
 fn run_agent_cli(program: &str, args: &[&str], prompt: &str, install_hint: &str) -> Result<String, String> {
-    let output = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(args)
         .arg(prompt)
-        .output()
-        .map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                format!("'{}' not found. {}", program, install_hint)
-            } else {
-                format!("Failed to execute {}: {}", program, e)
-            }
-        })?;
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    // The agent makes its own API calls: hand it the proxy through the standard variables.
+    if let Some(proxy) = crate::http::proxy() {
+        for key in ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy"] {
+            command.env(key, &proxy);
+        }
+    }
+    let child = command.spawn().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            format!("'{}' not found. {}", program, install_hint)
+        } else {
+            format!("Failed to execute {}: {}", program, e)
+        }
+    })?;
+    // Agents can run long, so only a timeout the user set limits them.
+    let output = match crate::http::explicit_timeout() {
+        Some(secs) => wait_with_deadline(child, std::time::Duration::from_secs(secs), program)?,
+        None => child
+            .wait_with_output()
+            .map_err(|e| format!("Failed to execute {}: {}", program, e))?,
+    };
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(format!("{} failed with exit code {}: {}", program, output.status.code().unwrap_or(-1), stderr.trim()));
     }
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+/// Waits for a child process and kills it once the deadline passes.
+fn wait_with_deadline(
+    mut child: std::process::Child,
+    limit: std::time::Duration,
+    program: &str,
+) -> Result<std::process::Output, String> {
+    use std::io::Read;
+    fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut buf);
+            }
+            buf
+        })
+    }
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait().map_err(|e| format!("Failed to wait for {}: {}", program, e))? {
+            Some(status) => break status,
+            None if started.elapsed() >= limit => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("{} did not finish within {} seconds (--timeout)", program, limit.as_secs()));
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(100)),
+        }
+    };
+    Ok(std::process::Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
+}
+
+#[cfg(all(test, unix))]
+mod agent_cli_tests {
+    use super::wait_with_deadline;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn deadline_stops_a_slow_child() {
+        let child = Command::new("sleep").arg("5").stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let started = Instant::now();
+        assert!(wait_with_deadline(child, Duration::from_millis(300), "sleep").is_err());
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn fast_child_output_is_kept() {
+        let child = Command::new("echo").arg("hi").stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let out = wait_with_deadline(child, Duration::from_secs(5), "echo").unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "hi");
+    }
 }
 
 // From: 039_function_generate_openrouter_commit_message.rs
@@ -853,14 +928,16 @@ pub async fn generate_ollama_commit_message(config: &OllamaConfig, diff: &str, c
         println!("\n=== Sending request to API ===");
     }
 
+    // Reasoning models get no temperature, as with the chat APIs.
+    let mut options = json!({ "num_predict": num_predict });
+    if !is_reasoning_model(&config.model) {
+        options["temperature"] = json!(config.temperature);
+    }
     let request_body = json!({
         "model": config.model,
         "prompt": prompt,
         "stream": false,
-        "options": {
-            "temperature": config.temperature,
-            "num_predict": num_predict
-        }
+        "options": options
     });
 
     let response = client

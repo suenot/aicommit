@@ -391,10 +391,11 @@ fn null_as_empty<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Er
 
 impl OpenRouterMessage {
     pub fn reasoning_text(&self) -> Option<&str> {
+        let non_blank = |r: &&str| !r.trim().is_empty();
         self.reasoning
             .as_deref()
-            .or(self.reasoning_content.as_deref())
-            .filter(|r| !r.trim().is_empty())
+            .filter(non_blank)
+            .or(self.reasoning_content.as_deref().filter(non_blank))
     }
 }
 

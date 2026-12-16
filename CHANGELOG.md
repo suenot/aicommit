@@ -9,24 +9,24 @@ All notable changes to aicommit are documented here. The format follows [Keep a 
 ### Added
 
 - Message options for every provider: `--gitmoji` (the full gitmoji.dev list), `--why`, `--prompt`, `--locale` (20+ languages), `--per-file`, `--one-line`, `--max-length` and `--template` with `$msg`, `$branch` and `$issue_id` taken from the branch name.
-- `--provider`, `--model` and `--api-key` work in normal mode, not only in GitHub Action mode: pick a configured provider by id or type and replace its model or key for one run without editing the config.
-- Reasoning models (OpenAI o-series and GPT-5, DeepSeek R1, QwQ, "thinking" models): no temperature, at least 4096 output tokens, `max_completion_tokens` on OpenAI-compatible APIs. `<think>` blocks are removed from the message, and `--verbose` shows the reasoning.
-- `--proxy` (HTTP, HTTPS and SOCKS5) and `--timeout`. They also apply to the free-model list of Simple Free mode.
-- Settings from `AICOMMIT_*` environment variables, a `.env` file in the repository root, and new `message` and `network` sections in `~/.aicommit.json`. Precedence: command line, environment, `.env`, config file.
+- `--provider`, `--model` and `--api-key` work in normal mode, not only in GitHub Action mode: pick a configured provider by id or type and replace its model or key for one run without editing the config. A run with such a key leaves the stored Simple Free model stats unchanged.
+- Reasoning models (OpenAI o-series and GPT-5, DeepSeek R1, QwQ, "thinking" models) on OpenRouter, Simple Free, Ollama and OpenAI-compatible APIs: no temperature, at least 4096 output tokens, `max_completion_tokens` on OpenAI-compatible APIs. `<think>` blocks are removed from every reply, and `--verbose` shows the reasoning.
+- `--proxy` (HTTP, HTTPS and SOCKS5) and `--timeout` for all API requests, the free-model list of Simple Free mode included. Claude Code and OpenCode get the proxy through `HTTPS_PROXY`, `HTTP_PROXY` and `ALL_PROXY`, and a `--timeout` you set stops them when it runs out.
+- Settings from `AICOMMIT_*` environment variables, a `.env` file in the repository root, and new `message` and `network` sections in `~/.aicommit.json`. Precedence: command line, environment, `.env`, config file. The API key and the proxy are not read from `.env`, so a cloned repository cannot swap your account or send your diff through its own proxy.
 - A "Message Options" page in the docs.
 
 ### Changed
 
 - All providers share one prompt and one cleanup step, so they produce the same format. Code fences, "Commit message:" labels and quotes around the reply are removed.
 - Claude Code and OpenCode replies are no longer cut to their first line: a body is kept unless `--one-line` is set.
-- The prompt asks for an imperative subject of at most 72 characters.
+- The prompt asks for an imperative subject of at most 72 characters; `--max-length` makes the limit hard.
 - API errors show the start of the response body, not only the status code.
-- Ollama usage shows the token counts the server reports; an Ollama URL with a trailing slash works.
-- In GitHub Action mode `AICOMMIT_API_KEY` now takes precedence over `OPENROUTER_API_KEY`.
+- Ollama usage shows the token counts the server reports.
+- In GitHub Action mode `AICOMMIT_API_KEY` now takes precedence over `OPENROUTER_API_KEY`, and a config file that cannot be read stops the run instead of being skipped.
 
 ### Fixed
 
-- A key passed with `--api-key` or `AICOMMIT_API_KEY` is no longer written into the Simple Free provider in `~/.aicommit.json`.
+- An Ollama URL with a trailing slash works.
 
 ### Removed
 

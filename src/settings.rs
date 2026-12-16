@@ -73,17 +73,15 @@ pub fn parse_dotenv(content: &str) -> HashMap<String, String> {
             continue;
         }
         let value = value.trim();
-        let value = if value.len() >= 2
-            && ((value.starts_with('"') && value.ends_with('"'))
-                || (value.starts_with('\'') && value.ends_with('\'')))
-        {
-            value[1..value.len() - 1].to_string()
-        } else {
+        let quote = value.chars().next().filter(|c| *c == '"' || *c == '\'');
+        let value = match quote.and_then(|q| value[1..].find(q)) {
+            // Quoted: the value ends at the closing quote; a comment may follow it.
+            Some(end) => value[1..1 + end].to_string(),
             // Unquoted: drop an inline comment.
-            match value.find(" #") {
+            None => match value.find(" #") {
                 Some(pos) => value[..pos].trim_end().to_string(),
                 None => value.to_string(),
-            }
+            },
         };
         out.insert(key.to_string(), value);
     }
@@ -123,11 +121,19 @@ fn fill<T>(slot: &mut Option<T>, value: Option<T>) {
 
 /// Fills the CLI options the user did not pass from the environment, the
 /// project .env and the config file, then stores the network settings.
-pub fn resolve(cli: &mut Cli) {
+pub fn resolve(cli: &mut Cli) -> Result<(), String> {
     let dotenv = project_root().map(|r| load_dotenv(&r)).unwrap_or_default();
-    let config = Config::load().ok();
+    let config = match Config::load() {
+        Ok(config) => Some(config),
+        // GitHub Action mode does not load the config again, so a broken file stops it here
+        // instead of silently dropping its network settings.
+        Err(e) if cli.github_action => return Err(e),
+        // Other modes load the config again later and report the error there.
+        Err(_) => None,
+    };
     apply(cli, &|key: &str| std::env::var(key).ok(), &dotenv, config.as_ref());
     crate::http::init(NetSettings { proxy: cli.proxy.clone(), timeout_secs: cli.timeout });
+    Ok(())
 }
 
 /// The merge itself, separate from the process environment for tests.
@@ -146,9 +152,12 @@ pub fn apply(
     let net = config.map(|c| c.network.clone()).unwrap_or_default();
 
     fill(&mut cli.model, get("AICOMMIT_MODEL"));
-    fill(&mut cli.api_key, get("AICOMMIT_API_KEY"));
+    // A key or a proxy from a checked-out repository could swap the account or reroute the diff,
+    // so these two come only from the command line, the environment and the config file.
+    let env_only = |key: &str| env(key).filter(|v| !v.trim().is_empty());
+    fill(&mut cli.api_key, env_only("AICOMMIT_API_KEY"));
     fill(&mut cli.provider, get("AICOMMIT_PROVIDER"));
-    fill(&mut cli.proxy, get("AICOMMIT_PROXY").or(net.proxy));
+    fill(&mut cli.proxy, env_only("AICOMMIT_PROXY").or(net.proxy));
     fill(&mut cli.timeout, get("AICOMMIT_TIMEOUT").and_then(|v| v.trim().parse().ok()).or(net.timeout_secs));
     fill(&mut cli.locale, get("AICOMMIT_LOCALE").or(msg.locale));
     fill(&mut cli.prompt, get("AICOMMIT_PROMPT").or(msg.prompt));
@@ -166,6 +175,33 @@ pub fn apply(
 mod tests {
     use super::*;
     use clap::Parser;
+
+    #[test]
+    fn dotenv_quoted_value_with_comment() {
+        let env = parse_dotenv("AICOMMIT_MODEL=\"gpt-4o\" # main model\nAICOMMIT_PROMPT='a # b'\n");
+        assert_eq!(env.get("AICOMMIT_MODEL").map(String::as_str), Some("gpt-4o"));
+        assert_eq!(env.get("AICOMMIT_PROMPT").map(String::as_str), Some("a # b"));
+    }
+
+    #[test]
+    fn dotenv_cannot_set_key_or_proxy() {
+        let mut c = cli(&[]);
+        let dotenv: HashMap<String, String> = [
+            ("AICOMMIT_API_KEY", "repo-key"),
+            ("AICOMMIT_PROXY", "http://127.0.0.1:8080"),
+            ("AICOMMIT_MODEL", "m"),
+        ]
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        apply(&mut c, &|_| None, &dotenv, None);
+        assert_eq!(c.api_key, None);
+        assert_eq!(c.proxy, None);
+        assert_eq!(c.model.as_deref(), Some("m"));
+        let mut from_env = cli(&[]);
+        apply(&mut from_env, &|k| (k == "AICOMMIT_PROXY").then(|| "http://proxy:1".to_string()), &dotenv, None);
+        assert_eq!(from_env.proxy.as_deref(), Some("http://proxy:1"));
+    }
 
     fn cli(args: &[&str]) -> Cli {
         let mut all = vec!["aicommit"];

@@ -53,7 +53,7 @@ impl PromptOptions {
 pub fn language_name(locale: &str) -> String {
     let code = locale.trim().to_ascii_lowercase().replace('_', "-");
     let name = match code.as_str() {
-        "zh-tw" | "zh-hant" => "Traditional Chinese",
+        _ if is_traditional_chinese(&code) => "Traditional Chinese",
         _ => match code.split('-').next().unwrap_or("") {
             "en" => "English",
             "ru" => "Russian",
@@ -81,6 +81,15 @@ pub fn language_name(locale: &str) -> String {
         },
     };
     name.to_string()
+}
+
+/// zh-TW, zh-HK, zh-MO and any zh-Hant tag mean Traditional Chinese; zh-Hans stays Simplified.
+fn is_traditional_chinese(code: &str) -> bool {
+    let parts: Vec<&str> = code.split('-').collect();
+    if parts.first() != Some(&"zh") || parts.contains(&"hans") {
+        return false;
+    }
+    parts.contains(&"hant") || parts.iter().any(|p| matches!(*p, "tw" | "hk" | "mo"))
 }
 
 fn is_english(locale: &str) -> bool {
@@ -409,8 +418,9 @@ pub fn finalize(message: &str, opts: &PromptOptions, branch: Option<&str>) -> St
     let mut message = join_subject(&subject, rest);
     if let Some(template) = &opts.template {
         let needs_issue = template.contains("$issue_id");
+        let needs_branch = template.contains("$branch");
         let issue = branch.and_then(issue_id_from_branch);
-        if !needs_issue || issue.is_some() {
+        if (!needs_issue || issue.is_some()) && (!needs_branch || branch.is_some()) {
             let mut out = template
                 .replace("$issue_id", issue.as_deref().unwrap_or(""))
                 .replace("$branch", branch.unwrap_or(""));
@@ -421,6 +431,10 @@ pub fn finalize(message: &str, opts: &PromptOptions, branch: Option<&str>) -> St
             };
             message = out;
         }
+    }
+    if opts.one_line {
+        // A template can add lines of its own; --one-line holds for the final text.
+        message = message.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
     }
     if let Some(max) = opts.max_length {
         let (subject, rest) = split_subject(&message);
@@ -449,7 +463,11 @@ pub fn finish(raw: &str, opts: &PromptOptions, verbose: bool) -> Result<String, 
     if verbose && wants_branch && branch.is_none() {
         println!("Template needs the branch name, but it was not found; the template is skipped.");
     }
-    Ok(finalize(&message, opts, branch.as_deref()))
+    let message = finalize(&message, opts, branch.as_deref());
+    if message.trim().chars().count() < 3 {
+        return Err("The commit message is empty after --template and --max-length were applied".to_string());
+    }
+    Ok(message)
 }
 
 #[cfg(test)]
@@ -458,6 +476,44 @@ mod tests {
 
     fn opts() -> PromptOptions {
         PromptOptions::default()
+    }
+
+    #[test]
+    fn chinese_script_subtags() {
+        assert_eq!(language_name("zh-Hant-TW"), "Traditional Chinese");
+        assert_eq!(language_name("zh_HK"), "Traditional Chinese");
+        assert_eq!(language_name("zh-Hans-CN"), "Simplified Chinese");
+        assert_eq!(language_name("zh"), "Simplified Chinese");
+    }
+
+    #[test]
+    fn branch_template_skipped_without_branch() {
+        let o = PromptOptions { template: Some("[$branch] $msg".into()), ..opts() };
+        assert_eq!(finalize("feat: add x", &o, None), "feat: add x");
+        assert_eq!(finalize("feat: add x", &o, Some("dev")), "[dev] feat: add x");
+        let plain = PromptOptions { template: Some("[WIP] ".into()), ..opts() };
+        assert_eq!(finalize("feat: add x", &plain, None), "[WIP] feat: add x");
+    }
+
+    #[test]
+    fn one_line_holds_after_template() {
+        let o = PromptOptions { one_line: true, template: Some("$msg\n\nRefs: docs".into()), ..opts() };
+        assert_eq!(finalize("feat: add x\n\nbody", &o, None), "feat: add x Refs: docs");
+    }
+
+    #[test]
+    fn empty_final_message_is_an_error() {
+        let o = PromptOptions { template: Some(": $msg".into()), max_length: Some(1), ..opts() };
+        assert!(finish("feat: add x", &o, false).is_err());
+    }
+
+    #[test]
+    fn blank_reasoning_falls_back_to_reasoning_content() {
+        let m: crate::types::OpenRouterMessage = serde_json::from_str(
+            r#"{"role":"assistant","content":null,"reasoning":"  ","reasoning_content":"step 1"}"#,
+        )
+        .unwrap();
+        assert_eq!(m.reasoning_text(), Some("step 1"));
     }
 
     #[test]

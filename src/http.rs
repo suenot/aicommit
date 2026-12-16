@@ -29,6 +29,16 @@ pub fn timeout_secs(default_secs: u64) -> u64 {
     settings().timeout_secs.filter(|s| *s > 0).unwrap_or(default_secs)
 }
 
+/// The explicit proxy (--proxy, AICOMMIT_PROXY or network.proxy), if one is set.
+pub fn proxy() -> Option<String> {
+    settings().proxy.map(|p| p.trim().to_string()).filter(|p| !p.is_empty())
+}
+
+/// The timeout the user set, without a default.
+pub fn explicit_timeout() -> Option<u64> {
+    settings().timeout_secs.filter(|s| *s > 0)
+}
+
 /// A client with the configured proxy and timeout.
 pub fn client(default_timeout_secs: u64) -> Result<reqwest::Client, String> {
     build(&settings(), default_timeout_secs)

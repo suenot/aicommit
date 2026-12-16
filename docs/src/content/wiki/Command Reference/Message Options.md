@@ -1,6 +1,6 @@
 # Message Options
 
-Options that change how aicommit writes the commit message, which provider and model it uses for one run, and how it reaches the API. They work with every provider: OpenRouter, Simple Free, Ollama, OpenAI-compatible APIs, Claude Code and OpenCode.
+Options that change how aicommit writes the commit message, which provider and model it uses for one run, and how it reaches the API. Message options work with every provider: OpenRouter, Simple Free, Ollama, OpenAI-compatible APIs, Claude Code and OpenCode.
 
 ## Message format
 
@@ -12,7 +12,7 @@ Options that change how aicommit writes the commit message, which provider and m
 | `--locale <lang>` | `AICOMMIT_LOCALE` | `locale` | Language of the description (`ru`, `uk`, `zh`, `zh-TW`, `es`, `de`, `fr`, `pt`, `it`, `ja`, `ko`, `tr`, `pl` and more). The commit type, paths and identifiers are kept as they are. |
 | `--per-file` | `AICOMMIT_PER_FILE` | `per_file` | Add a body with one line per changed file or group of files. |
 | `--one-line` | `AICOMMIT_ONE_LINE` | `one_line` | Force a single line; it wins over `--per-file`. |
-| `--max-length <n>` | `AICOMMIT_MAX_LENGTH` | `max_length` | Maximum subject length, default 72. A longer subject is cut at a word boundary. |
+| `--max-length <n>` | `AICOMMIT_MAX_LENGTH` | `max_length` | Maximum subject length. A longer subject is cut at a word boundary. Without it, the prompt asks for 72 characters, but nothing is cut. |
 | `--template "<tpl>"` | `AICOMMIT_TEMPLATE` | `template` | Wrap the message. `$msg` is the message, `$branch` the branch name, `$issue_id` the issue id from the branch name. |
 
 The steps run in this order: gitmoji, one line, template, length limit.
@@ -30,12 +30,14 @@ The issue id is a Jira-style key such as `ABC-42`; if the branch has none, it is
 
 ## Reasoning models
 
-OpenAI o-series and GPT-5, DeepSeek R1 and other `-r1` models, QwQ and models with "thinking" or "reasoner" in the name are detected by name. For them aicommit:
+With OpenRouter, Simple Free, Ollama and OpenAI-compatible APIs, OpenAI o-series and GPT-5, DeepSeek R1 and other `-r1` models, QwQ and models with "thinking" or "reasoner" in the name are detected by name. For them aicommit:
 
 - sends no temperature, which these models reject or ignore;
 - asks for at least 4096 output tokens, since reasoning uses tokens before the answer;
 - uses `max_completion_tokens` on OpenAI-compatible APIs;
 - removes `<think>` and `<thinking>` blocks from the reply and shows the reasoning with `--verbose`.
+
+Claude Code and OpenCode run their own agent, which sets these parameters itself; aicommit still removes `<think>` blocks from their replies.
 
 If a model returns reasoning but no message, raise `max_tokens` in its provider config.
 
@@ -53,8 +55,8 @@ The config file is not changed by these options.
 
 | Option | Environment | Config key (`network`) | Effect |
 |---|---|---|---|
-| `--proxy <url>` | `AICOMMIT_PROXY` | `proxy` | Send API requests through an HTTP, HTTPS or SOCKS5 proxy. Hosts listed in `NO_PROXY` are reached directly. |
-| `--timeout <seconds>` | `AICOMMIT_TIMEOUT` | `timeout_secs` | Request timeout. Defaults: 60 seconds, 120 for Ollama, 15 per model for Simple Free. |
+| `--proxy <url>` | `AICOMMIT_PROXY` | `proxy` | Send API requests through an HTTP, HTTPS or SOCKS5 proxy. Hosts listed in `NO_PROXY` are reached directly. Claude Code and OpenCode get it as `HTTPS_PROXY`, `HTTP_PROXY` and `ALL_PROXY`. |
+| `--timeout <seconds>` | `AICOMMIT_TIMEOUT` | `timeout_secs` | Request timeout. Defaults: 60 seconds, 120 for Ollama, 15 per model for Simple Free. Claude Code and OpenCode have no default limit; a timeout you set stops them when it runs out. |
 
 Without `--proxy`, the standard `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` variables apply.
 
@@ -62,11 +64,10 @@ Without `--proxy`, the standard `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` varia
 
 1. The command line.
 2. Environment variables (`AICOMMIT_*`).
-3. A `.env` file in the repository root. Only `AICOMMIT_*` keys are read; `export`, quotes and `#` comments are supported.
+3. A `.env` file in the repository root. Only `AICOMMIT_*` keys are read; `export`, quotes and `#` comments are supported. `AICOMMIT_API_KEY` and `AICOMMIT_PROXY` are not read from it: otherwise a repository you clone could swap your account or send your diff through its own proxy.
 4. `~/.aicommit.json`, sections `message` and `network`.
 
-For on/off options, `false`, `0`, `no` or `off` in the environment or `.env` turns off a setting that the config file turns on. Keep a `.env` that holds an API key out of git.
-
+For on/off options, `false`, `0`, `no` or `off` in the environment or `.env` turns off a setting that the config file turns on.
 ```json
 {
   "providers": ["..."],

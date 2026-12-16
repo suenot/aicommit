@@ -74,10 +74,13 @@ pub fn save_simple_free_config(config: &SimpleFreeOpenRouterConfig) -> Result<()
     for provider in &mut full_config.providers {
         if let ProviderConfig::SimpleFreeOpenRouter(simple_config) = provider {
             if simple_config.id == config.id {
-                // Keep the stored key: a key from --api-key or AICOMMIT_API_KEY is for this run only.
-                let stored_key = simple_config.api_key.clone();
+                if simple_config.api_key != config.api_key {
+                    // A key from --api-key or AICOMMIT_API_KEY is for this run only. Its results
+                    // (an auth error, for one) say nothing about the stored key, so the stored
+                    // record and its model stats stay as they are.
+                    return Ok(());
+                }
                 *simple_config = config.clone();
-                simple_config.api_key = stored_key;
                 break;
             }
         }
