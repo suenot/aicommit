@@ -26,16 +26,22 @@ enum Next {
 
 /// Runs the interactive loop. Returns the chosen message, or `None` when the
 /// user cancels. `action` names the final step in the menu ("Commit", ...).
+/// `--generate` asks questions, so it needs a terminal on stdin and stderr.
+pub fn require_terminal() -> Result<(), String> {
+    if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+        return Err("--generate needs an interactive terminal. Use --dry-run to print a message instead.".to_string());
+    }
+    Ok(())
+}
+
 pub async fn choose_message(
     config: &Config,
-    provider: &ProviderConfig,
+    provider: &mut ProviderConfig,
     diff: &str,
     cli: &Cli,
     action: &str,
 ) -> Result<Option<String>, String> {
-    if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
-        return Err("--generate needs an interactive terminal. Use --dry-run to print a message instead.".to_string());
-    }
+    require_terminal()?;
 
     let count = cli.generate.unwrap_or(1).max(1);
     let theme = ColorfulTheme::default();
@@ -73,7 +79,7 @@ pub async fn choose_message(
 /// A failed request after at least one success keeps what is there.
 async fn generate_candidates(
     config: &Config,
-    provider: &ProviderConfig,
+    provider: &mut ProviderConfig,
     diff: &str,
     cli: &Cli,
     count: u8,

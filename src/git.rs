@@ -449,6 +449,11 @@ pub fn create_git_commit(message: &str) -> Result<(), String> {
 
 // From: 034_function_run_commit.rs
 pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
+    // Before any version bump or staging, so a run that cannot ask leaves nothing behind.
+    if cli.generate.is_some() {
+        crate::interactive::require_terminal()?;
+    }
+
     // Update versions if specified
     let mut new_version = String::new();
 
@@ -508,9 +513,9 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
         println!("\n=== Git Diff ===\n{}", diff);
     }
 
-    let active_provider = select_provider(config, cli)?;
+    let mut active_provider = select_provider(config, cli)?;
     let message = if cli.generate.is_some() {
-        match crate::interactive::choose_message(config, &active_provider, &diff, cli, "Commit").await? {
+        match crate::interactive::choose_message(config, &mut active_provider, &diff, cli, "Commit").await? {
             Some(message) => message,
             None => {
                 if cli.version_iterate || cli.version_cargo || cli.version_npm {
@@ -522,7 +527,7 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
             }
         }
     } else {
-        let (message, usage_info) = generate_with_retry(config, &active_provider, &diff, cli).await?;
+        let (message, usage_info) = generate_with_retry(config, &mut active_provider, &diff, cli).await?;
 
         // Final validation before committing
         if message.trim().is_empty() {
@@ -702,10 +707,12 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
 }
 
 /// Asks the active provider for a message, retrying up to `retry_attempts` times.
-/// Retry notes go to stderr, so stdout stays clean for --dry-run.
+/// Retry notes go to stderr, so stdout stays clean for --dry-run. The provider is
+/// `&mut` because Simple Free records model results in it: later calls in the
+/// same run (retries, more candidates) must see them.
 pub async fn generate_with_retry(
     config: &Config,
-    provider: &ProviderConfig,
+    provider: &mut ProviderConfig,
     diff: &str,
     cli: &Cli,
 ) -> Result<(String, UsageInfo), String> {
@@ -720,11 +727,7 @@ pub async fn generate_with_retry(
             ProviderConfig::OpenRouter(c) => generate_openrouter_commit_message(c, diff, cli).await,
             ProviderConfig::Ollama(c) => generate_ollama_commit_message(c, diff, cli).await,
             ProviderConfig::OpenAICompatible(c) => generate_openai_compatible_commit_message(c, diff, cli).await,
-            ProviderConfig::SimpleFreeOpenRouter(c) => {
-                // The generator records failed models in its own copy and saves them itself.
-                let mut c_clone = c.clone();
-                generate_simple_free_commit_message(&mut c_clone, diff, cli).await
-            }
+            ProviderConfig::SimpleFreeOpenRouter(c) => generate_simple_free_commit_message(c, diff, cli).await,
             ProviderConfig::ClaudeCode(c) => generate_claude_code_commit_message(c, diff, cli).await,
             ProviderConfig::OpenCode(c) => generate_opencode_commit_message(c, diff, cli).await,
         };
@@ -1070,9 +1073,10 @@ pub async fn generate_simple_free_commit_message(
     let available_models = match get_available_free_models(&config.api_key, cli.simulate_offline).await {
         Ok(models) => models,
         Err(e) => {
-            println!("Error fetching models from OpenRouter: {}", e);
-            println!("This could be due to network connectivity issues or API changes.");
-            println!("Using fallback predefined free models list...");
+            // stderr, so `msg=$(aicommit --dry-run)` captures only the message.
+            eprintln!("Error fetching models from OpenRouter: {}", e);
+            eprintln!("This could be due to network connectivity issues or API changes.");
+            eprintln!("Using fallback predefined free models list...");
             
             // As a last resort, try to use our predefined list directly
             match fallback_to_preferred_models() {

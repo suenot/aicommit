@@ -37,4 +37,4 @@ If you cancel after `--version-iterate`, `--version-cargo` or `--version-npm`, t
 aicommit --dry-run
 ```
 
-Prints the message to stdout and exits. Retry notes and errors go to stderr, so `msg=$(aicommit --dry-run)` captures only the message. It uses the staged changes, or the unstaged ones when nothing is staged.
+Prints the message to stdout and exits. Retry notes, warnings and errors go to stderr, so `msg=$(aicommit --dry-run)` captures only the message. `--verbose` is the exception: its debug output goes to stdout. It uses the staged changes, or the unstaged ones when nothing is staged.

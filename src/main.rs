@@ -511,8 +511,8 @@ async fn dry_run(cli: &Cli) -> Result<String, String> {
     };
     
     // Generate commit message
-    let active_provider = providers::select_provider(&config, cli)?;
-    let (message, _) = git::generate_with_retry(&config, &active_provider, &diff, cli).await?;
+    let mut active_provider = providers::select_provider(&config, cli)?;
+    let (message, _) = git::generate_with_retry(&config, &mut active_provider, &diff, cli).await?;
 
     // Final validation before returning in dry-run mode
     if message.trim().is_empty() {

@@ -11,6 +11,8 @@ All notable changes to aicommit are documented here. The format follows [Keep a 
 ### Changed
 
 - `--dry-run` and normal mode share one retry routine, and retry notes go to stderr in both.
+- The Simple Free fallback notes (model list unavailable) go to stderr too, so `msg=$(aicommit --dry-run)` gets only the message.
+- Simple Free keeps its model statistics across retries and across the candidates of one run; before, each attempt started from the saved state and the last save won.
 - `--help` describes `--dry-run` as what it is: it prints a message and commits nothing.
 
 ## [0.2.0] - 2026-12-16
