@@ -56,8 +56,11 @@ def path_without_shell():
     path = os.pathsep.join(parts)
     if not shutil.which("git", path=path):
         sys.exit("cannot keep git on PATH without sh.exe")
-    if shutil.which("sh", path=path) or shutil.which("bash", path=path):
-        sys.exit("sh is still on PATH")
+    # Only sh matters: the old code ran "sh -c". System32 holds bash.exe, the WSL
+    # launcher, which stays on PATH and is not a POSIX shell for Windows paths.
+    left = shutil.which("sh", path=path)
+    if left:
+        sys.exit(f"sh is still on PATH: {left}")
     return path
 
 
