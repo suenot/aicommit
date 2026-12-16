@@ -30,8 +30,7 @@ A CLI tool that generates concise and descriptive git commit messages using LLMs
 - ✅ Verbose mode with `--verbose`
 - ✅ Version control helpers:
   - Automatic version bumping (`--version-iterate`)
-  - Cargo.toml version sync (`--version-cargo`)
-  - package.json version sync (`--version-npm`)
+  - Version sync for Cargo, npm, Python, Gradle, Maven and Helm (`--version-cargo`, `--version-npm`, `--version-python`, `--version-gradle`, `--version-maven`, `--version-helm`)
   - GitHub version update (`--version-github`)
 - ✅ Message options: gitmoji, "why" mode, custom prompt, 20+ languages, per-file body, one-line mode, length limit and templates with the issue id from the branch ([details](#commit-message-options))
 - ✅ Reasoning models (OpenAI o-series, GPT-5, DeepSeek R1, QwQ)
@@ -204,17 +203,23 @@ aicommit supports automatic version management with the following features:
 aicommit --version-file version --version-iterate
 ```
 
-2. Synchronize version with Cargo.toml:
+2. Copy the version into your project's manifests:
 ```bash
-aicommit --version-file version --version-iterate --version-cargo
+aicommit --version-file version --version-iterate --version-python
 ```
 
-3. Synchronize version with package.json:
-```bash
-aicommit --version-file version --version-iterate --version-npm
-```
+| Flag | Files it updates |
+|------|------------------|
+| `--version-cargo` | `Cargo.toml` (`[package]` or `[workspace.package]`) and, through `cargo update --workspace`, `Cargo.lock` |
+| `--version-npm` | `package.json`, plus `package-lock.json` or `npm-shrinkwrap.json` when present |
+| `--version-python` | every file with a literal version: `pyproject.toml` (`[project]` or `[tool.poetry]`), `setup.cfg` (`[metadata]`), `setup.py` |
+| `--version-gradle` | `version=` in `gradle.properties`, else the first `version` in `build.gradle.kts` or `build.gradle` |
+| `--version-maven` | the project's own `<version>` in `pom.xml`, or the property it names, as `<revision>` for `${revision}` |
+| `--version-helm` | `version` and `appVersion` in `Chart.yaml`, or in each `charts/*/Chart.yaml` when the root has no chart |
 
-4. Update version on GitHub (creates a new tag):
+Only the version is replaced: formatting, key order and comments stay as they were. aicommit stages just the files it changed, so other edits in the working tree stay out of the commit unless you add `--add`.
+
+3. Update version on GitHub (creates a new tag):
 ```bash
 aicommit --version-file version --version-iterate --version-github
 ```

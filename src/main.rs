@@ -199,7 +199,11 @@ async fn main() -> Result<(), String> {
             println!("  --version-file=<FILE> Path to version file");
             println!("  --version-iterate     Automatically increment version in version file");
             println!("  --version-cargo       Synchronize version with Cargo.toml");
-            println!("  --version-npm         Synchronize version with package.json");
+            println!("  --version-npm         Synchronize version with package.json and package-lock.json");
+            println!("  --version-python      Synchronize version with pyproject.toml, setup.cfg or setup.py");
+            println!("  --version-gradle      Synchronize version with gradle.properties or build.gradle(.kts)");
+            println!("  --version-maven       Synchronize version with pom.xml");
+            println!("  --version-helm        Synchronize version and appVersion with Chart.yaml");
             println!("  --version-github      Update version on GitHub");
             println!("  -g, --generate[=N]    Generate N messages (1-5, default 1), then commit, edit in");
             println!("                        $EDITOR, regenerate or add context and regenerate");

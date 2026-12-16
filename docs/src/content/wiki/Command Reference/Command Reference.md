@@ -229,71 +229,41 @@ The version incrementation follows semantic versioning principles, increasing th
 - [main.rs](file://src/main.rs#L145-L150)
 - [readme.md](file://readme.md#L301-L310)
 
-### Cargo.toml Synchronization
+### Manifest Synchronization
 
-Synchronizes the version in Cargo.toml with the current version.
-
-[SPEC SYMBOL](file://src/main.rs#L155-L160)
+Copies the version from the version file into the project's manifests. Each flag needs `--version-file`; add `--version-iterate` to bump the version first.
 
 **Syntax**:
 ```bash
-aicommit --version-file <path> --version-iterate --version-cargo
+aicommit --version-file <path> --version-iterate [--version-cargo] [--version-npm] [--version-python] [--version-gradle] [--version-maven] [--version-helm]
 ```
 
 **Parameters**:
-- `--version-cargo`: Update version in Cargo.toml and Cargo.lock
+- `--version-cargo`: `Cargo.toml` (`[package]`, or `[workspace.package]` for a workspace). When there is a `Cargo.lock`, runs `cargo update --workspace` (offline first) so the lock entries of the workspace's own packages match; cargo must be in PATH then
+- `--version-npm`: `package.json`, plus the top-level and `packages[""]` versions in `package-lock.json` or `npm-shrinkwrap.json` when present
+- `--version-python`: every file with a literal version: `pyproject.toml` (`[project]` or `[tool.poetry]`), `setup.cfg` (`[metadata]`) and the `version=` argument in `setup.py`. A dynamic version (`dynamic = ["version"]`, `attr:`) is left alone
+- `--version-gradle`: `version=` in `gradle.properties`; without one, the first `version` assignment in `build.gradle.kts` or `build.gradle`
+- `--version-maven`: the project's own `<version>` in `pom.xml` (not the parent's or a dependency's). For `<version>${revision}</version>` it updates the `<revision>` property instead
+- `--version-helm`: `version` and `appVersion` in `Chart.yaml`; when the project root has no chart, in each `charts/*/Chart.yaml`
 
 **Return Values**:
-- Success: Updates version in Cargo.toml and Cargo.lock
-- Failure: Exits with error if files cannot be read/written or cargo update fails
+- Success: the files are updated and staged
+- Failure: exits with an error when `--version-file` is missing or empty, or a manifest is missing or has no version to update
 
 **Behavioral Side Effects**:
-- Modifies Cargo.toml (package version)
-- Modifies Cargo.lock (package version)
-- Executes `cargo update` command to ensure lockfile consistency
-- Requires cargo to be available in PATH
-
-This command updates both the manifest file (Cargo.toml) and the lockfile (Cargo.lock) to maintain consistency. After modifying Cargo.lock directly, it runs `cargo update --package aicommit` to ensure the lockfile remains valid and properly formatted.
+- Only the version value changes: formatting, key order and comments stay as they were
+- Only the files the version step changed are staged; other edits in the working tree are committed only with `--add`
 
 ```mermaid
 flowchart TD
-A[Read Current Version] --> B[Update Cargo.toml]
-B --> C[Update Cargo.lock]
-C --> D[Run cargo update]
-D --> E[Success]
-D --> F[Failure Handler]
+A[Read the version file] --> B{--version-iterate?}
+B --> |Yes| C[Increment and write it]
+B --> |No| D[Use it as is]
+C --> E[Update each chosen manifest]
+D --> E
+E --> F[Stage the changed files]
+F --> G[Generate the message and commit]
 ```
-
-**Diagram sources**
-- [main.rs](file://src/main.rs#L155-L160)
-
-### package.json Synchronization
-
-Synchronizes the version in package.json with the current version.
-
-[SPEC SYMBOL](file://src/main.rs#L165-L170)
-
-**Syntax**:
-```bash
-aicommit --version-file <path> --version-iterate --version-npm
-```
-
-**Parameters**:
-- `--version-npm`: Update version in package.json
-
-**Return Values**:
-- Success: Updates version in package.json
-- Failure: Exits with error if file cannot be read/written or JSON parsing fails
-
-**Behavioral Side Effects**:
-- Modifies package.json file
-- Preserves existing JSON structure and formatting
-- Updates only the "version" field
-
-The implementation uses serde_json to parse and modify the package.json file, ensuring that the updated file maintains proper JSON formatting while only changing the version field. This preserves comments and formatting in the original file as much as possible.
-
-**Section sources**
-- [main.rs](file://src/main.rs#L165-L170)
 
 ### GitHub Version Update
 

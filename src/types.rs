@@ -103,9 +103,25 @@ pub struct Cli {
     #[arg(long = "version-cargo")]
     pub version_cargo: bool,
 
-    /// Synchronize version with package.json
+    /// Synchronize version with package.json (and package-lock.json)
     #[arg(long = "version-npm")]
     pub version_npm: bool,
+
+    /// Synchronize version with pyproject.toml, setup.cfg or setup.py
+    #[arg(long = "version-python")]
+    pub version_python: bool,
+
+    /// Synchronize version with gradle.properties or build.gradle(.kts)
+    #[arg(long = "version-gradle")]
+    pub version_gradle: bool,
+
+    /// Synchronize version with pom.xml
+    #[arg(long = "version-maven")]
+    pub version_maven: bool,
+
+    /// Synchronize version and appVersion with Chart.yaml
+    #[arg(long = "version-helm")]
+    pub version_helm: bool,
 
     /// Update version on GitHub
     #[arg(long = "version-github")]
@@ -259,14 +275,14 @@ pub struct Cli {
     #[arg(
         short = 'c',
         long = "clipboard",
-        conflicts_with_all = ["version_iterate", "version_cargo", "version_npm", "version_github", "push", "push_all", "pull", "watch", "github_action"]
+        conflicts_with_all = ["version_iterate", "version_cargo", "version_npm", "version_python", "version_gradle", "version_maven", "version_helm", "version_github", "push", "push_all", "pull", "watch", "github_action"]
     )]
     pub clipboard: bool,
 
     /// Write a new message for the last commit (git commit --amend)
     #[arg(
         long = "amend",
-        conflicts_with_all = ["version_iterate", "version_cargo", "version_npm", "version_github", "push", "push_all", "pull", "watch", "github_action"]
+        conflicts_with_all = ["version_iterate", "version_cargo", "version_npm", "version_python", "version_gradle", "version_maven", "version_helm", "version_github", "push", "push_all", "pull", "watch", "github_action"]
     )]
     pub amend: bool,
 
@@ -277,14 +293,14 @@ pub struct Cli {
     /// Commit each changed file separately, each with its own message
     #[arg(
         long = "by-file",
-        conflicts_with_all = ["generate", "dry_run", "clipboard", "amend", "last", "watch", "github_action", "msg", "input_diff", "stdin", "version_file", "version_iterate", "version_cargo", "version_npm", "version_github"]
+        conflicts_with_all = ["generate", "dry_run", "clipboard", "amend", "last", "watch", "github_action", "msg", "input_diff", "stdin", "version_file", "version_iterate", "version_cargo", "version_npm", "version_python", "version_gradle", "version_maven", "version_helm", "version_github"]
     )]
     pub by_file: bool,
 
     /// Commit each feature separately: the model groups the changed files
     #[arg(
         long = "by-feature",
-        conflicts_with_all = ["by_file", "generate", "dry_run", "clipboard", "amend", "last", "watch", "github_action", "msg", "input_diff", "stdin", "version_file", "version_iterate", "version_cargo", "version_npm", "version_github"]
+        conflicts_with_all = ["by_file", "generate", "dry_run", "clipboard", "amend", "last", "watch", "github_action", "msg", "input_diff", "stdin", "version_file", "version_iterate", "version_cargo", "version_npm", "version_python", "version_gradle", "version_maven", "version_helm", "version_github"]
     )]
     pub by_feature: bool,
 

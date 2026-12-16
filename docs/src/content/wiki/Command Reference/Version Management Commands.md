@@ -141,7 +141,7 @@ alt Tag doesn't exist
 VM->>Git : Create annotated tag v(new_version)
 VM->>Git : Push tag to origin
 end
-VM->>Git : git add . to stage all changes
+VM->>Git : git add the version files it changed
 VM-->>CLI : Confirm version synchronization complete
 ```
 
@@ -224,7 +224,7 @@ The version management system integrates seamlessly with Git operations, automat
 ```mermaid
 flowchart TD
 A[Version Commands Executed] --> B[Stage version changes]
-B --> C{git add .}
+B --> C[git add the changed version files]
 C --> D[Get git diff]
 D --> E[Generate commit message]
 E --> F{pull requested?}
@@ -264,7 +264,7 @@ CreateTag --> CheckExisting : tag already exists?
 CheckExisting --> SuccessState : tag created
 CheckExisting --> SuccessState : tag exists (no-op)
 ErrorState --> [*] : return error
-SuccessState --> StageChanges : git add .
+SuccessState --> StageChanges : git add changed files
 StageChanges --> [*] : continue commit
 ```
 

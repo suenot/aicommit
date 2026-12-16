@@ -212,6 +212,34 @@ def main():
         hook_env = dict(env, GIT_EDITOR="true", PATH=str(binary.parent) + os.pathsep + env["PATH"])
         subprocess.run(["git", "commit", "-q"], cwd=repo, env=hook_env, check=True, capture_output=True)
         check(git("log", "-1", "--format=%B", cwd=repo) == MESSAGE, "the hook writes only the message")
+        # --version-*: bump the version file, copy it into each manifest and
+        # commit only those files.
+        ver = tmp / "ver"
+        git("init", "-q", "-b", "main", str(ver), cwd=tmp)
+        for key, value in [("user.name", "e2e"), ("user.email", "e2e@example.com"), ("commit.gpgsign", "false")]:
+            git("config", key, value, cwd=ver)
+        manifests = {
+            "Cargo.toml": '[package]\nname = "demo"\nversion = "0.0.0"\n\n[dependencies]\nserde = { version = "1" }\n',
+            "package.json": '{\n  "name": "demo",\n  "version": "0.0.0",\n  "engines": {"node": ">=18"}\n}\n',
+            "pyproject.toml": '[project]\nname = "demo"\nversion = "0.0.0"\n',
+            "gradle.properties": "group=demo\nversion=0.0.0\n",
+            "pom.xml": "<project>\n  <parent><version>9</version></parent>\n  <version>0.0.0</version>\n</project>\n",
+            "Chart.yaml": 'apiVersion: v2\nname: demo\nversion: 0.0.0\nappVersion: "0.0.0"\n',
+        }
+        for name, text in [*manifests.items(), ("version", "1.4.9\n"), ("notes.txt", "draft\n")]:
+            (ver / name).write_text(text, encoding="utf-8")
+        git("add", ".", cwd=ver)
+        git("commit", "-q", "-m", "init", cwd=ver)
+        (ver / "notes.txt").write_text("unrelated edit\n", encoding="utf-8")
+        aicommit("--version-file", "version", "--version-iterate", "--version-cargo", "--version-npm",
+                 "--version-python", "--version-gradle", "--version-maven", "--version-helm", cwd=ver)
+        committed = sorted(git("diff-tree", "-r", "--no-commit-id", "--name-only", "HEAD", cwd=ver).splitlines())
+        check(committed == sorted([*manifests, "version"]), "--version-* commits only the version files")
+        check((ver / "version").read_text(encoding="utf-8") == "1.4.10\n"
+              and all((ver / name).read_text(encoding="utf-8") == text.replace("0.0.0", "1.4.10")
+                      for name, text in manifests.items()),
+              "--version-* writes the new version and keeps the rest of each file")
+        check(git("diff", "--name-only", cwd=ver) == "notes.txt", "--version-* leaves other edits unstaged")
     finally:
         server.shutdown()
         config_path.unlink(missing_ok=True)

@@ -8,6 +8,7 @@ All notable changes to aicommit are documented here. The format follows [Keep a 
 
 - `--by-file` makes one commit per staged file, each with its own message. A rename is one commit with both paths; only staged content is committed, so unstaged edits stay in the working tree; the repository's hooks run for every commit. It works with `--add`, `--pull` and `--push`.
 - `--by-feature` asks the model which staged files belong to the same change and makes one commit per group, each with its own message. Files matched by `.aicommitignore` are not shown to the model; they go together into the last commit with a plain message.
+- Version sync for more ecosystems: `--version-python` (pyproject.toml, setup.cfg, setup.py), `--version-gradle` (gradle.properties or build.gradle), `--version-maven` (the project's own version in pom.xml, or its `${revision}` property) and `--version-helm` (version and appVersion in Chart.yaml). `--version-npm` also updates package-lock.json.
 
 ### Fixed
 
@@ -16,6 +17,9 @@ All notable changes to aicommit are documented here. The format follows [Keep a 
 - `--add` stages every change with `git add -A`. Before, it skipped a run with only deleted files ("No changes to commit"), and from a subdirectory it staged only that directory.
 - `--pull --push` on a branch that is not on origin yet pushes it. Before, skipping the pull also skipped the push, without saying so. The help and docs now say that `--pull` runs after the commit, as it always did, not before.
 - Log lines go to stderr. Before, they went to stdout, so `--dry-run`, `--last`, the VS Code extension and the prepare-commit-msg hook got them along with the message: with the hook installed, a commit message started with four log lines and color codes. The three "logging initialized" lines are now debug level; colors are used only when stderr is a terminal.
+- `--version-cargo` works in any Rust project. Before, it looked for a package named `aicommit` in Cargo.lock and ran `cargo update --package aicommit`, which failed everywhere else; now it runs `cargo update --workspace`, offline first, and also handles `[workspace.package]`.
+- `--version-npm` changes only the version in package.json. Before, it rewrote the file with its keys sorted alphabetically.
+- The version flags stage only the files they changed. Before, they ran `git add .` and committed every change in the working tree, even without `--add`. A version flag without `--version-file` now stops with an error instead of committing, and the version file keeps its trailing newline.
 
 ### Security
 

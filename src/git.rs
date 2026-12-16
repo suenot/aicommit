@@ -6,7 +6,11 @@ use serde_json::json;
 use crate::types::*;
 use crate::{MAX_DIFF_CHARS, MAX_FILE_DIFF_CHARS};
 use crate::utils::{get_safe_slice_length, parse_duration, save_simple_free_config};
-use crate::version::{update_version_file, update_cargo_version, update_npm_version, update_github_version};
+use crate::version::{
+    update_cargo_version, update_github_version, update_gradle_version, update_helm_version,
+    update_maven_version, update_npm_version, update_python_version, update_version_file,
+    VersionSync,
+};
 use crate::models::{get_available_free_models, fallback_to_preferred_models, find_best_available_model, record_model_failure, record_model_success};
 use crate::ignore::filter_diff_by_ignore_patterns;
 use crate::prompt::{build_prompt, chat_request_body, finish, is_reasoning_model, split_reasoning, token_budget, PromptOptions};
@@ -569,47 +573,54 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
     }
 
     // Update versions if specified
-    let mut new_version = String::new();
+    // Bump the version file and copy the version into the chosen manifests.
+    // Only the files this step changed are staged.
+    let syncs: [(bool, &str, VersionSync); 6] = [
+        (cli.version_cargo, "--version-cargo", update_cargo_version),
+        (cli.version_npm, "--version-npm", update_npm_version),
+        (cli.version_python, "--version-python", update_python_version),
+        (cli.version_gradle, "--version-gradle", update_gradle_version),
+        (cli.version_maven, "--version-maven", update_maven_version),
+        (cli.version_helm, "--version-helm", update_helm_version),
+    ];
+    let mut version_flags: Vec<&str> = Vec::new();
+    if cli.version_iterate {
+        version_flags.push("--version-iterate");
+    }
+    version_flags.extend(syncs.iter().filter(|(on, _, _)| *on).map(|(_, flag, _)| *flag));
+    if cli.version_github {
+        version_flags.push("--version-github");
+    }
 
-    // Update version in version file
+    let mut new_version = String::new();
+    let mut version_changes: Vec<String> = Vec::new();
     if let Some(version_file) = cli.version_file.as_ref() {
         if cli.version_iterate {
-            update_version_file(version_file).await?;
+            update_version_file(version_file)?;
+            version_changes.push(version_file.clone());
         }
-
-        new_version = tokio::fs::read_to_string(version_file)
-            .await
+        new_version = std::fs::read_to_string(version_file)
             .map_err(|e| format!("Failed to read version file: {}", e))?
             .trim()
             .to_string();
-    }
-
-    // Update version in Cargo.toml
-    if cli.version_cargo {
-        if new_version.is_empty() {
-            return Err("Error: --version-file must be specified when using --version-cargo".to_string());
+        if new_version.is_empty() && !version_flags.is_empty() {
+            return Err(format!("Error: the version file {} is empty", version_file));
         }
-        update_cargo_version(&new_version).await?;
+    } else if let Some(flag) = version_flags.first() {
+        return Err(format!("Error: --version-file must be specified when using {}", flag));
     }
 
-    // Update version in package.json
-    if cli.version_npm {
-        if new_version.is_empty() {
-            return Err("Error: --version-file must be specified when using --version-npm".to_string());
+    for (on, _, update) in syncs {
+        if on {
+            version_changes.extend(update(&new_version)?);
         }
-        update_npm_version(&new_version).await?;
     }
 
-    // The release tag is created after the commit (below), so it points at the
-    // commit that contains the new version.
-    if cli.version_github && new_version.is_empty() {
-        return Err("Error: --version-file must be specified when using --version-github".to_string());
-    }
-
-    // Stage version changes if any version flags were used
-    if cli.version_iterate || cli.version_cargo || cli.version_npm || cli.version_github {
+    if !version_changes.is_empty() {
         let add_output = Command::new("git")
-            .args(["add", "."])
+            .arg("add")
+            .arg("--")
+            .args(&version_changes)
             .output()
             .map_err(|e| format!("Failed to execute git add: {}", e))?;
 
@@ -639,7 +650,7 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
         match crate::interactive::choose_message(config, &mut active_provider, &diff, cli, action).await? {
             Some(message) => message,
             None => {
-                if cli.version_iterate || cli.version_cargo || cli.version_npm {
+                if !version_changes.is_empty() {
                     println!("Cancelled, nothing committed. The version changes stay staged.");
                 } else {
                     println!("Cancelled, nothing committed.");
