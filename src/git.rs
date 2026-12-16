@@ -68,66 +68,47 @@ pub fn process_git_diff_output(diff: &str, skip_aicommitignore: bool) -> String 
     if diff.len() <= MAX_DIFF_CHARS {
         return diff;
     }
-    
-    // Split the diff into file sections
-    let file_pattern = r"(?m)^diff --git ";
-    let sections: Vec<&str> = diff.split(file_pattern).collect();
-    
-    // First segment is empty or small header - keep it as is
-    let mut processed = if !sections.is_empty() && !sections[0].trim().is_empty() {
-        sections[0].to_string()
-    } else {
-        String::new()
-    };
-    
-    // Process each file section
-    for (i, section) in sections.iter().enumerate().skip(1) {
-        // Skip empty sections
-        if section.trim().is_empty() {
-            continue;
-        }
-        
-        // Add the "diff --git " prefix back (we split on it, so it's missing)
-        processed.push_str("diff --git ");
-        
-        // Check if this section is too large
+
+    // Cut each large file first, so one big file does not push the others out.
+    let mut processed = String::with_capacity(MAX_DIFF_CHARS);
+    for section in split_file_sections(&diff) {
         if section.len() > MAX_FILE_DIFF_CHARS {
-            // Find the file name from the section
-            let _file_name = if let Some(end) = section.find('\n') {
-                section[..end].trim()
-            } else {
-                section.trim()
-            };
-            
-            // Take the header part (usually 4-5 lines) - this includes the file name, index, and --- +++ lines
-            let _header_end = section.lines().take(5).collect::<Vec<&str>>().join("\n").len();
-            
-            // Take the beginning of the diff content - safely truncate at char boundary
-            let safe_len = get_safe_slice_length(section, MAX_FILE_DIFF_CHARS.min(section.len()));
-            let content = &section[..safe_len];
-            
-            // Add truncation notice for this specific file
-            processed.push_str(&format!("{}\n\n[... diff for this file truncated due to length ...]", content));
+            let safe_len = get_safe_slice_length(section, MAX_FILE_DIFF_CHARS);
+            processed.push_str(&section[..safe_len]);
+            processed.push_str("\n\n[... diff for this file truncated due to length ...]\n");
         } else {
-            // Section is small enough, add it as is
             processed.push_str(section);
         }
-        
-        // Add separating newline if needed
-        if i < sections.len() - 1 && !processed.ends_with('\n') {
-            processed.push('\n');
-        }
     }
-    
+
     // Final overall truncation check (as a safety measure)
     if processed.len() > MAX_DIFF_CHARS {
         let safe_len = get_safe_slice_length(&processed, MAX_DIFF_CHARS - 100);
-        processed = format!("{}...\n\n[... total diff truncated due to length (first {} chars shown) ...]", 
-            &processed[..safe_len], 
+        processed = format!("{}...\n\n[... total diff truncated due to length (first {} chars shown) ...]",
+            &processed[..safe_len],
             safe_len);
     }
-    
+
     processed
+}
+
+/// Splits a diff before each "diff --git " line; each part starts with its own
+/// header line, and text before the first one is a part of its own.
+fn split_file_sections(diff: &str) -> Vec<&str> {
+    let mut starts: Vec<usize> = diff
+        .match_indices("diff --git ")
+        .map(|(i, _)| i)
+        .filter(|&i| i == 0 || diff.as_bytes()[i - 1] == b'\n')
+        .collect();
+    if starts.first() != Some(&0) {
+        starts.insert(0, 0);
+    }
+    starts
+        .iter()
+        .enumerate()
+        .map(|(n, &start)| &diff[start..starts.get(n + 1).copied().unwrap_or(diff.len())])
+        .filter(|s| !s.is_empty())
+        .collect()
 }
 
 // From: 028_function_watch_and_commit.rs
@@ -1079,6 +1060,48 @@ fn wait_with_deadline(
         stdout: stdout.join().unwrap_or_default(),
         stderr: stderr.join().unwrap_or_default(),
     })
+}
+
+#[cfg(test)]
+mod diff_tests {
+    use super::{process_git_diff_output, split_file_sections};
+    use crate::MAX_DIFF_CHARS;
+
+    fn file_diff(name: &str, lines: usize) -> String {
+        let mut s = format!("diff --git a/{0} b/{0}\n--- a/{0}\n+++ b/{0}\n@@ -0,0 +1,{1} @@\n", name, lines);
+        for i in 0..lines {
+            s.push_str(&format!("+line {} of {}\n", i, name));
+        }
+        s
+    }
+
+    #[test]
+    fn large_files_are_cut_one_by_one() {
+        let big = file_diff("big.txt", 600);
+        let small = file_diff("small.txt", 3);
+        let other = file_diff("other.txt", 400);
+        let diff = format!("{}{}{}", big, small, other);
+        assert!(diff.len() > MAX_DIFF_CHARS);
+        let out = process_git_diff_output(&diff, true);
+        assert!(out.len() <= MAX_DIFF_CHARS, "{} chars", out.len());
+        assert!(out.contains(&small), "a small file is kept whole");
+        assert!(out.contains("diff --git a/other.txt b/other.txt"));
+        assert_eq!(out.matches("[... diff for this file truncated due to length ...]").count(), 2);
+        assert!(!out.contains("total diff truncated"));
+    }
+
+    #[test]
+    fn small_diffs_are_unchanged_and_sections_split_on_headers_only() {
+        let diff = file_diff("a.txt", 2) + &file_diff("b.txt", 2);
+        assert_eq!(process_git_diff_output(&diff, true), diff);
+        let text = "+ mentions diff --git inline\n";
+        let sections = split_file_sections(&diff);
+        assert_eq!(sections.len(), 2);
+        assert_eq!(split_file_sections(text), vec![text]);
+        let multibyte = "diff --git a/r.txt b/r.txt\n".to_string() + &"+ж\n".repeat(9000);
+        let out = process_git_diff_output(&multibyte, true);
+        assert!(out.len() <= MAX_DIFF_CHARS && out.contains("truncated"));
+    }
 }
 
 #[cfg(all(test, unix))]

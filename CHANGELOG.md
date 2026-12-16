@@ -23,6 +23,9 @@ All notable changes to aicommit are documented here. The format follows [Keep a 
 - `--version-npm` changes only the version in package.json. Before, it rewrote the file with its keys sorted alphabetically.
 - The version flags stage only the files they changed. Before, they ran `git add .` and committed every change in the working tree, even without `--add`. A version flag without `--version-file` now stops with an error instead of committing, and the version file keeps its trailing newline.
 
+- Simple Free mode jails a model after three failures in a row, as documented. Before, one success in the last 24 hours kept a failing model out of jail however often it failed, and a model with old failures was jailed on its first new one after a quiet day. A success now also lifts the blacklist.
+- Large diffs are cut file by file (3000 characters per file) before the 15000-character total limit, as intended. Before, the split looked for a regex as plain text and never matched, so one big file could push every other file out of the prompt.
+
 ### Security
 
 - Watch mode no longer passes file names through a shell. In earlier versions a file named like `x$(command).txt` in the working tree made `--watch` run that command. Update if you use `--watch`.

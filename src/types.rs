@@ -340,6 +340,9 @@ pub struct ModelStats {
     #[serde(with = "chrono::serde::ts_seconds_option")]
     pub jail_until: Option<chrono::DateTime<chrono::Utc>>,
     pub jail_count: usize,
+    /// Failures since the last success or the last jail term.
+    #[serde(default)]
+    pub consecutive_failures: usize,
     pub blacklisted: bool,
     #[serde(with = "chrono::serde::ts_seconds_option")]
     pub blacklisted_since: Option<chrono::DateTime<chrono::Utc>>,
@@ -515,6 +518,7 @@ impl Default for ModelStats {
             last_failure: None,
             jail_until: None,
             jail_count: 0,
+            consecutive_failures: 0,
             blacklisted: false,
             blacklisted_since: None,
         }
@@ -964,6 +968,43 @@ nbproject/
             .map_err(|e| format!("Failed to write config file: {}", e))?;
 
         Ok(config)
+    }
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::*;
+
+    #[test]
+    fn config_file_parses_and_round_trips() {
+        let json = r#"{
+            "providers": [
+                {"OpenAICompatible": {"id": "a", "provider": "openai", "api_key": "k", "api_url": "http://127.0.0.1:1/v1", "model": "m", "max_tokens": 50, "temperature": 0.3}},
+                {"Ollama": {"id": "b", "provider": "ollama", "model": "llama3", "url": "http://localhost:11434", "max_tokens": 50, "temperature": 0.3}}
+            ],
+            "active_provider": "a",
+            "message": {"locale": "ru", "gitmoji": true, "max_length": 60},
+            "network": {"timeout_secs": 30}
+        }"#;
+        let config: Config = serde_json::from_str(json).unwrap();
+        assert_eq!(config.providers.len(), 2);
+        assert_eq!(config.retry_attempts, default_retry_attempts());
+        assert_eq!(config.message.locale.as_deref(), Some("ru"));
+        assert!(config.message.gitmoji && !config.message.why);
+        assert_eq!(config.message.max_length, Some(60));
+        assert_eq!(config.network.timeout_secs, Some(30));
+
+        let again: Config = serde_json::from_str(&serde_json::to_string(&config).unwrap()).unwrap();
+        assert_eq!(again.message, config.message);
+        assert_eq!(again.active_provider, "a");
+    }
+
+    #[test]
+    fn config_without_optional_sections_parses() {
+        let config: Config = serde_json::from_str(r#"{"providers": [], "active_provider": ""}"#).unwrap();
+        assert!(config.message.is_default() && config.network.is_default());
+        let saved = serde_json::to_string(&config).unwrap();
+        assert!(!saved.contains("message") && !saved.contains("network"));
     }
 }
 

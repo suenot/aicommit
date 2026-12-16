@@ -289,65 +289,37 @@ pub fn is_model_available(model_stats: &Option<&ModelStats>) -> bool {
 }
 
 // From: 047_function_record_model_success.rs
+/// A success ends the failure streak and frees the model from jail and the blacklist.
+/// The jail count stays, so a model that keeps failing is jailed for longer.
 pub fn record_model_success(model_stats: &mut ModelStats) {
     model_stats.success_count += 1;
     model_stats.last_success = Some(chrono::Utc::now());
-    
-    // Reset consecutive failures if successful
-    if model_stats.last_failure.is_none() || 
-       model_stats.last_success.unwrap() > model_stats.last_failure.unwrap() {
-        // The model is working now, remove any jail time
-        model_stats.jail_until = None;
-    }
+    model_stats.consecutive_failures = 0;
+    model_stats.jail_until = None;
+    model_stats.blacklisted = false;
+    model_stats.blacklisted_since = None;
 }
 
 // From: 048_function_record_model_failure.rs
+/// MAX_CONSECUTIVE_FAILURES failures in a row jail the model. Each new term is
+/// JAIL_TIME_MULTIPLIER times longer, up to MAX_JAIL_HOURS; after
+/// BLACKLIST_AFTER_JAIL_COUNT terms the model is blacklisted.
 pub fn record_model_failure(model_stats: &mut ModelStats) {
     let now = chrono::Utc::now();
     model_stats.failure_count += 1;
     model_stats.last_failure = Some(now);
-    
-    // Check if we have consecutive failures
-    let has_consecutive_failures = match model_stats.last_success {
-        None => true, // Never had a success
-        Some(last_success) => {
-            // If last success is older than last failure, we have consecutive failures
-            model_stats.last_failure.unwrap() > last_success
-        }
-    };
-    
-    if has_consecutive_failures {
-        // Count consecutive failures by comparing timestamps
-        let consecutive_failures = if let Some(last_success) = model_stats.last_success {
-            let hours_since_success = (now - last_success).num_hours();
-            // If it's been more than a day since last success, count as consecutive failures
-            if hours_since_success > 24 {
-                model_stats.failure_count.min(MAX_CONSECUTIVE_FAILURES)
-            } else {
-                // Count failures since last success
-                1 // This is at least 1 consecutive failure
-            }
-        } else {
-            // No success ever, count all failures
-            model_stats.failure_count.min(MAX_CONSECUTIVE_FAILURES)
-        };
-        
-        // Jail if we hit the threshold
-        if consecutive_failures >= MAX_CONSECUTIVE_FAILURES {
-            // Calculate jail duration based on recidivism
-            let jail_hours = INITIAL_JAIL_HOURS * JAIL_TIME_MULTIPLIER.pow(model_stats.jail_count as u32);
-            let jail_hours = jail_hours.min(MAX_JAIL_HOURS); // Cap at maximum
-            
-            // Set jail expiration time
-            model_stats.jail_until = Some(now + chrono::Duration::hours(jail_hours));
-            model_stats.jail_count += 1;
-            
-            // Blacklist if consistently problematic
-            if model_stats.jail_count >= BLACKLIST_AFTER_JAIL_COUNT {
-                model_stats.blacklisted = true;
-                model_stats.blacklisted_since = Some(now);
-            }
-        }
+    model_stats.consecutive_failures += 1;
+    if model_stats.consecutive_failures < MAX_CONSECUTIVE_FAILURES {
+        return;
+    }
+    let factor = JAIL_TIME_MULTIPLIER.saturating_pow(model_stats.jail_count.min(32) as u32);
+    let jail_hours = INITIAL_JAIL_HOURS.saturating_mul(factor).min(MAX_JAIL_HOURS);
+    model_stats.jail_until = Some(now + chrono::Duration::hours(jail_hours));
+    model_stats.jail_count += 1;
+    model_stats.consecutive_failures = 0;
+    if model_stats.jail_count >= BLACKLIST_AFTER_JAIL_COUNT {
+        model_stats.blacklisted = true;
+        model_stats.blacklisted_since = Some(now);
     }
 }
 
@@ -506,3 +478,77 @@ pub fn unjail_all_models(config: &mut SimpleFreeOpenRouterConfig) -> Result<(), 
     unjail_model(config, "*")
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hours_left(stats: &ModelStats) -> i64 {
+        // Rounded up: the clock may not have moved since the jail term was set.
+        ((stats.jail_until.unwrap() - chrono::Utc::now()).num_seconds() + 3599) / 3600
+    }
+
+    #[test]
+    fn three_failures_in_a_row_jail_the_model() {
+        let mut stats = ModelStats::default();
+        record_model_failure(&mut stats);
+        record_model_failure(&mut stats);
+        assert!(is_model_available(&Some(&stats)));
+        record_model_failure(&mut stats);
+        assert!(!is_model_available(&Some(&stats)));
+        assert_eq!((stats.jail_count, stats.consecutive_failures), (1, 0));
+        assert_eq!(hours_left(&stats), INITIAL_JAIL_HOURS);
+    }
+
+    #[test]
+    fn a_success_ends_the_failure_streak() {
+        let mut stats = ModelStats::default();
+        record_model_success(&mut stats);
+        for _ in 0..2 {
+            record_model_failure(&mut stats);
+        }
+        record_model_success(&mut stats);
+        for _ in 0..2 {
+            record_model_failure(&mut stats);
+        }
+        assert!(is_model_available(&Some(&stats)));
+        // Recent successes do not hide a streak: three failures still jail it.
+        record_model_failure(&mut stats);
+        assert!(!is_model_available(&Some(&stats)));
+    }
+
+    #[test]
+    fn jail_terms_grow_then_the_model_is_blacklisted() {
+        let mut stats = ModelStats::default();
+        let mut terms = Vec::new();
+        for _ in 0..BLACKLIST_AFTER_JAIL_COUNT {
+            stats.jail_until = None;
+            for _ in 0..MAX_CONSECUTIVE_FAILURES {
+                record_model_failure(&mut stats);
+            }
+            terms.push(hours_left(&stats));
+        }
+        assert_eq!(terms, vec![24, 48, 96]);
+        assert!(stats.blacklisted);
+        stats.jail_until = None;
+        assert!(!is_model_available(&Some(&stats)));
+        stats.blacklisted_since = Some(chrono::Utc::now() - chrono::Duration::days(BLACKLIST_RETRY_DAYS + 1));
+        assert!(is_model_available(&Some(&stats)));
+        record_model_success(&mut stats);
+        assert!(!stats.blacklisted && stats.jail_until.is_none());
+
+        stats.jail_count = 60;
+        for _ in 0..MAX_CONSECUTIVE_FAILURES {
+            record_model_failure(&mut stats);
+        }
+        assert_eq!(hours_left(&stats), MAX_JAIL_HOURS);
+    }
+
+    #[test]
+    fn stats_saved_before_the_streak_counter_still_load() {
+        let stats: ModelStats = serde_json::from_str(
+            r#"{"success_count":1,"failure_count":2,"last_success":null,"last_failure":null,"jail_until":null,"jail_count":0,"blacklisted":false,"blacklisted_since":null}"#,
+        )
+        .unwrap();
+        assert_eq!(stats.consecutive_failures, 0);
+    }
+}
