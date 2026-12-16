@@ -4,6 +4,10 @@ All notable changes to aicommit are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+
+- Replies from OpenAI-compatible servers that leave out `usage`, send `"usage": null` or skip `total_tokens` no longer fail with "missing field `total_tokens`". Missing counts are 0, and the cost uses prompt + completion tokens.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added

@@ -903,7 +903,7 @@ pub async fn generate_openrouter_commit_message(config: &OpenRouterConfig, diff:
         input_tokens: response_data.usage.prompt_tokens,
         output_tokens: response_data.usage.completion_tokens,
         // Rough estimate: $0.14 per 100K tokens (mistral-tiny)
-        total_cost: (response_data.usage.total_tokens as f32) * 0.0000014,
+        total_cost: (response_data.usage.total() as f32) * 0.0000014,
         model_used: Some(config.model.clone()),
     };
 
