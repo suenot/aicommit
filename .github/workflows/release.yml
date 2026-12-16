@@ -62,8 +62,10 @@ jobs:
         include:
           - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, asset: aicommit-linux-x86_64, smoke: true }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, asset: aicommit-linux-aarch64, smoke: true }
+          # Both macOS binaries build on the Intel runner: the arm64 pool often has no free
+          # runners (jobs were never acquired). Intel images are supported until August 2027.
           - { os: macos-15-intel, target: x86_64-apple-darwin, asset: aicommit-macos-x86_64, smoke: true }
-          - { os: macos-latest, target: aarch64-apple-darwin, asset: aicommit-macos-aarch64, smoke: true }
+          - { os: macos-15-intel, target: aarch64-apple-darwin, asset: aicommit-macos-aarch64, smoke: false }
           - { os: windows-latest, target: x86_64-pc-windows-msvc, asset: aicommit-windows-x86_64.exe, smoke: true }
           - { os: windows-latest, target: aarch64-pc-windows-msvc, asset: aicommit-windows-aarch64.exe, smoke: false }
     runs-on: ${{ matrix.os }}
