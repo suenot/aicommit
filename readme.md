@@ -33,6 +33,7 @@ A CLI tool that generates concise and descriptive git commit messages using LLMs
   - Version sync for Cargo, npm, Python, Gradle, Maven and Helm (`--version-cargo`, `--version-npm`, `--version-python`, `--version-gradle`, `--version-maven`, `--version-helm`)
   - GitHub version update (`--version-github`)
 - ✅ Message options: gitmoji, "why" mode, custom prompt, 20+ languages, per-file body, one-line mode, length limit and templates with the issue id from the branch ([details](#commit-message-options))
+- ✅ Follows the project's commitlint rules: types, scopes, lengths and case ([details](#commitlint-rules))
 - ✅ Reasoning models (OpenAI o-series, GPT-5, DeepSeek R1, QwQ)
 - ✅ Proxy and timeout settings, environment variables and a per-project `.env`
 - ✅ Smart retry mechanism for API failures
@@ -299,7 +300,7 @@ These options change how the message is written. They work with every provider.
 | `--locale <lang>` | `AICOMMIT_LOCALE` | `locale` | Language of the description: `ru`, `zh`, `es`, `de`, `fr`, `ja` and others. The type (`feat`, `fix`), paths and identifiers stay as they are. |
 | `--per-file` | `AICOMMIT_PER_FILE` | `per_file` | Add a body with one line per changed file or group of files. |
 | `--one-line` | `AICOMMIT_ONE_LINE` | `one_line` | Force a single line. Any body is dropped. |
-| `--max-length <n>` | `AICOMMIT_MAX_LENGTH` | `max_length` | Maximum subject length. A longer subject is cut at a word boundary. Without it, the prompt asks for 72 characters, but nothing is cut. |
+| `--max-length <n>` | `AICOMMIT_MAX_LENGTH` | `max_length` | Maximum subject length. A longer subject is cut at a word boundary. Without it, the prompt asks for 72 characters, but nothing is cut, unless commitlint sets `header-max-length` ([commitlint rules](#commitlint-rules)). |
 | `--template "<tpl>"` | `AICOMMIT_TEMPLATE` | `template` | Wrap the message: `$msg` is the message, `$branch` the branch name, `$issue_id` the issue id taken from the branch name. |
 
 ```bash
@@ -316,6 +317,22 @@ aicommit --template '$msg (#$issue_id)'
 The issue id is a Jira-style key (`ABC-42`) or, failing that, the first number in the branch name. When the template needs `$issue_id` and the branch has none, the template is skipped. A template without `$msg` is put before the message as it is.
 
 With OpenRouter, Simple Free, Ollama and OpenAI-compatible APIs, reasoning models (OpenAI o-series and GPT-5, DeepSeek R1, QwQ and other "thinking" models) are sent no temperature and at least 4096 output tokens, since they spend tokens on reasoning first. Claude Code and OpenCode run their own agent, which sets these parameters itself. `<think>` blocks are removed from every reply; `--verbose` shows the reasoning.
+
+### commitlint rules
+
+If the repository has a [commitlint](https://commitlint.js.org) config, aicommit puts its rules into the prompt, so the message passes the project's `commit-msg` check. It reads the first config that commitlint itself would use: the `commitlint` key of package.json, `.commitlintrc` (JSON or YAML), `.commitlintrc.json`, `.yaml`, `.yml`, `.js`, `.cjs`, `.mjs`, `.ts`, `.cts` or `commitlint.config.js`, `.cjs`, `.mjs`, `.ts`, `.cts`, in the repository root.
+
+| Rule | Effect |
+|---|---|
+| `type-enum` | The model picks the type from this list instead of the default one. |
+| `scope-enum`, `scope-empty` | The model uses one of these scopes, a required scope, or no scope. |
+| `header-max-length` | The prompt asks for this length, and a longer subject is cut at a word boundary, as with `--max-length` (the smaller of the two wins). |
+| `subject-max-length` | The prompt limits the description after `type: `. |
+| `subject-case`, `header-case` | The prompt names the required or forbidden case. |
+| `subject-full-stop` | The prompt says which character must not end the subject. |
+| `body-max-line-length` | With `--per-file`, the prompt limits the body lines. |
+
+`extends: ['@commitlint/config-conventional']` adds that preset's defaults (its types, 100-character header and body lines, no sentence case or upper case). Rules with level 0 are off. aicommit reads the config as text and does not run JavaScript, so a rule whose value is a variable or a function is skipped. Prompt rules make a passing message likely; only the length is enforced.
 
 ### Provider, model and key for one run
 

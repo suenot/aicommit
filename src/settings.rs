@@ -88,7 +88,7 @@ pub fn parse_dotenv(content: &str) -> HashMap<String, String> {
     out
 }
 
-fn project_root() -> Option<PathBuf> {
+pub(crate) fn project_root() -> Option<PathBuf> {
     let out = Command::new("git").args(["rev-parse", "--show-toplevel"]).output().ok()?;
     if out.status.success() {
         let root = String::from_utf8_lossy(&out.stdout).trim().to_string();

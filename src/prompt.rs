@@ -28,6 +28,8 @@ pub struct PromptOptions {
     pub one_line: bool,
     pub max_length: Option<usize>,
     pub template: Option<String>,
+    /// Rules from the project's commitlint config.
+    pub commitlint: Option<crate::commitlint::Rules>,
 }
 
 fn non_empty(value: &Option<String>) -> Option<String> {
@@ -45,6 +47,16 @@ impl PromptOptions {
             one_line: cli.one_line,
             max_length: cli.max_length.filter(|n| *n > 0),
             template: cli.template.clone().filter(|t| !t.trim().is_empty()),
+            commitlint: crate::commitlint::rules().cloned(),
+        }
+    }
+
+    /// The longest first line: --max-length, capped by commitlint's header-max-length.
+    pub fn header_limit(&self) -> Option<usize> {
+        let lint = self.commitlint.as_ref().and_then(|r| r.header_max);
+        match (self.max_length, lint) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
         }
     }
 }
@@ -98,7 +110,10 @@ fn is_english(locale: &str) -> bool {
 
 /// The prompt every provider sends.
 pub fn build_prompt(diff: &str, opts: &PromptOptions) -> String {
-    let limit = opts.max_length.unwrap_or(DEFAULT_SUBJECT_LENGTH);
+    let limit = opts.header_limit().unwrap_or(DEFAULT_SUBJECT_LENGTH);
+    let lint = opts.commitlint.as_ref();
+    let lint_types = lint.and_then(|r| r.types.as_ref()).map(|t| t.join(", "));
+    let types = lint_types.as_deref().unwrap_or(TYPES);
     let mut p = String::new();
     p.push_str("Write a git commit message for the diff below.\n");
     p.push_str("Reply with the commit message ONLY: no introduction, no explanation, no quotes, no markdown or ``` fences.\n\n");
@@ -106,7 +121,7 @@ pub fn build_prompt(diff: &str, opts: &PromptOptions) -> String {
     if opts.gitmoji {
         p.push_str(&format!(
             "- Format: <gitmoji> <type>: <description>, where type is one of {}.\n",
-            TYPES
+            types
         ));
         p.push_str("- Start with exactly one gitmoji (the emoji itself, not its :code:) that best fits the change, chosen from this list:\n");
         for (emoji, _, description) in GITMOJIS {
@@ -115,13 +130,16 @@ pub fn build_prompt(diff: &str, opts: &PromptOptions) -> String {
     } else {
         p.push_str(&format!(
             "- Follow Conventional Commits: <type>: <description>, where type is one of {}.\n",
-            TYPES
+            types
         ));
     }
     p.push_str(&format!(
         "- Subject line: imperative mood, at most {} characters, no trailing period.\n",
         limit
     ));
+    if let Some(rules) = lint {
+        push_commitlint_rules(&mut p, rules, opts.per_file && !opts.one_line);
+    }
     if opts.why {
         p.push_str("- Say WHY the change was made (the problem it solves or its motivation), not a list of what changed.\n");
     }
@@ -156,6 +174,41 @@ pub fn build_prompt(diff: &str, opts: &PromptOptions) -> String {
     }
     p.push_str("```\n\nCommit message:");
     p
+}
+
+/// The commitlint rules that the generic rules above do not already cover.
+fn push_commitlint_rules(p: &mut String, rules: &crate::commitlint::Rules, has_body: bool) {
+    p.push_str(&format!(
+        "- The project checks commit messages with commitlint ({}); the message must pass these rules:\n",
+        rules.source
+    ));
+    match (&rules.scopes, rules.scope_required) {
+        (_, Some(false)) => p.push_str("  - Do not use a scope: write <type>: <description>.\n"),
+        (Some(scopes), required) => p.push_str(&format!(
+            "  - Scope{}: <type>(<scope>): <description>, where scope is one of {}.\n",
+            if required == Some(true) { " (required)" } else { " (optional)" },
+            scopes.join(", ")
+        )),
+        (None, Some(true)) => p.push_str("  - A scope is required: <type>(<scope>): <description>.\n"),
+        (None, None) => {}
+    }
+    if let Some(max) = rules.subject_max {
+        p.push_str(&format!("  - The description after \"<type>: \" is at most {} characters.\n", max));
+    }
+    if let Some(case) = &rules.subject_case {
+        p.push_str(&format!("  - The description {}.\n", case));
+    }
+    if let Some(case) = &rules.header_case {
+        p.push_str(&format!("  - The whole subject line {}.\n", case));
+    }
+    if let Some(stop) = rules.subject_full_stop.as_deref().filter(|s| *s != ".") {
+        p.push_str(&format!("  - Do not end the subject line with \"{}\".\n", stop));
+    }
+    if has_body {
+        if let Some(max) = rules.body_max_line {
+            p.push_str(&format!("  - Body lines are at most {} characters.\n", max));
+        }
+    }
 }
 
 /// True for models that reason before answering (OpenAI o-series and GPT-5,
@@ -436,7 +489,7 @@ pub fn finalize(message: &str, opts: &PromptOptions, branch: Option<&str>) -> St
         // A template can add lines of its own; --one-line holds for the final text.
         message = message.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
     }
-    if let Some(max) = opts.max_length {
+    if let Some(max) = opts.header_limit() {
         let (subject, rest) = split_subject(&message);
         message = join_subject(&truncate_subject(&subject, max), rest);
     }
@@ -652,5 +705,22 @@ mod tests {
     fn finish_rejects_empty_replies() {
         assert!(finish("<think>only thinking</think>", &opts(), false).is_err());
         assert_eq!(finish("feat: ok", &opts(), false).unwrap(), "feat: ok");
+    }
+
+    #[test]
+    fn commitlint_rules_shape_the_prompt_and_cap_the_subject() {
+        let rules = crate::commitlint::parse(
+            "rules:\n  type-enum: [2, always, [feat, deps]]\n  scope-enum: [2, always, [api, ui]]\n  scope-empty: [2, never]\n  subject-case: [2, always, lower-case]\n  header-max-length: [2, always, 30]\n",
+            ".commitlintrc.yml",
+        );
+        let o = PromptOptions { commitlint: Some(rules), max_length: Some(50), ..opts() };
+        let p = build_prompt("d", &o);
+        assert!(p.contains("where type is one of feat, deps."));
+        assert!(p.contains("at most 30 characters"));
+        assert!(p.contains("commitlint (.commitlintrc.yml)"));
+        assert!(p.contains("Scope (required): <type>(<scope>): <description>, where scope is one of api, ui."));
+        assert!(p.contains("The description must be lower-case."));
+        let message = finalize("feat(api): add a much longer subject than allowed", &o, None);
+        assert_eq!(message, "feat(api): add a much longer");
     }
 }

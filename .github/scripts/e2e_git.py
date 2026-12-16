@@ -240,6 +240,15 @@ def main():
                       for name, text in manifests.items()),
               "--version-* writes the new version and keeps the rest of each file")
         check(git("diff", "--name-only", cwd=ver) == "notes.txt", "--version-* leaves other edits unstaged")
+        # commitlint: the project's rules go into the prompt and
+        # header-max-length caps the subject line.
+        (ver / ".commitlintrc.yml").write_text(
+            "rules:\n  type-enum: [2, always, [feat, deps]]\n  header-max-length: [2, always, 20]\n", encoding="utf-8")
+        git("add", ".", cwd=ver)
+        check(aicommit("--dry-run", cwd=ver).splitlines() == ["feat: add files with"],
+              "commitlint header-max-length caps the subject line")
+        check("commitlint (.commitlintrc.yml)" in PROMPTS[-1] and "one of feat, deps." in PROMPTS[-1],
+              "the commitlint rules are in the prompt")
     finally:
         server.shutdown()
         config_path.unlink(missing_ok=True)

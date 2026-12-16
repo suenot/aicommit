@@ -197,6 +197,19 @@ F --> M
 - [main.rs](file://src/main.rs#L135-L140)
 - [readme.md](file://readme.md#L661-L700)
 
+### commitlint Rules
+
+Every generation mode reads the repository's commitlint config, if there is one, and adds its rules to the prompt. Nothing needs to be turned on.
+
+**Config files**, in commitlint's own order: the `commitlint` key of package.json, `.commitlintrc`, `.commitlintrc.{json,yaml,yml,js,cjs,mjs,ts,cts}`, `commitlint.config.{js,cjs,mjs,ts,cts}`. Only the repository root is searched.
+
+**Rules used**: `type-enum`, `scope-enum`, `scope-empty`, `header-max-length`, `subject-max-length`, `subject-case`, `header-case`, `subject-full-stop`, `body-max-line-length`. `extends: ['@commitlint/config-conventional']` adds that preset's defaults; level 0 turns a rule off.
+
+**Behavior**:
+- The types from `type-enum` replace the default type list in the prompt.
+- `header-max-length` sets the subject length in the prompt and cuts a longer subject at a word boundary. With `--max-length` too, the smaller limit wins.
+- The config is read as text, without running JavaScript: a rule whose value is a variable or a function call is skipped.
+
 ## Version Management Commands
 
 ### Version Iteration

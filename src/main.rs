@@ -24,6 +24,7 @@ mod interactive;
 mod clipboard;
 mod last_message;
 mod split;
+mod commitlint;
 
 // Use declarations from our modules
 use types::*;
