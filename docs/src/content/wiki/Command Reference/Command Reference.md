@@ -75,12 +75,14 @@ The standard execution mode generates a commit message using the active provider
 
 **Syntax**:
 ```bash
-aicommit [--add] [--pull] [--push] [--verbose]
+aicommit [--add] [--by-file | --by-feature] [--pull] [--push] [--verbose]
 ```
 
 **Parameters**:
 - `--add`: Automatically stage all changes before committing
-- `--pull`: Pull changes from remote before committing
+- `--by-file`: Commit each changed file separately, each with its own message
+- `--by-feature`: Let the model group the changed files by change and commit each group separately
+- `--pull`: Pull from origin after the commit, before any push
 - `--push`: Push changes to remote after committing
 - `--verbose`: Display detailed information about the process
 
@@ -93,7 +95,9 @@ aicommit [--add] [--pull] [--push] [--verbose]
 - May push/pull from remote repositories
 - Updates configuration state when using version management flags
 
-When no flags are provided, aicommit operates on already-staged changes only. With `--add`, it stages all modified files before committing. The `--pull` and `--push` flags enable automatic synchronization with the remote repository, including automatic upstream branch setup for new branches.
+When no flags are provided, aicommit operates on already-staged changes only. With `--add`, it stages all changes (new, changed and deleted files) before committing. The `--pull` and `--push` flags enable automatic synchronization with the remote repository, including automatic upstream branch setup for new branches.
+
+With `--by-file`, each staged file becomes its own commit with its own message; a rename is one commit with both paths. Only staged content is committed, so unstaged edits stay in the working tree. Files matched by `.aicommitignore` get a plain message such as "Update path" instead of one from the model. Pull and push run once, after the last commit. If a message cannot be generated, the commits made so far stay and the remaining files stay staged. With `--by-feature`, the model first gets the list of files with the start of each diff and replies which files belong together; each group is then committed like a `--by-file` commit. A file the model leaves out goes into one more commit at the end, and files matched by `.aicommitignore` are not shown to the model and go together into the last commit with a plain message. `--by-file` and `--by-feature` cannot be combined with each other or with `--generate`, `--dry-run`, `--clipboard`, `--amend`, `--watch` or the version flags.
 
 **Section sources**
 - [main.rs](file://src/main.rs#L100-L105)
@@ -193,6 +197,19 @@ F --> M
 - [main.rs](file://src/main.rs#L135-L140)
 - [readme.md](file://readme.md#L661-L700)
 
+### commitlint Rules
+
+Every generation mode reads the repository's commitlint config, if there is one, and adds its rules to the prompt. Nothing needs to be turned on.
+
+**Config files**, in commitlint's own order: the `commitlint` key of package.json, `.commitlintrc`, `.commitlintrc.{json,yaml,yml,js,cjs,mjs,ts,cts}`, `commitlint.config.{js,cjs,mjs,ts,cts}`. Only the repository root is searched.
+
+**Rules used**: `type-enum`, `scope-enum`, `scope-empty`, `header-max-length`, `subject-max-length`, `subject-case`, `header-case`, `subject-full-stop`, `body-max-line-length`. `extends: ['@commitlint/config-conventional']` adds that preset's defaults; level 0 turns a rule off.
+
+**Behavior**:
+- The types from `type-enum` replace the default type list in the prompt.
+- `header-max-length` sets the subject length in the prompt and cuts a longer subject at a word boundary. With `--max-length` too, the smaller limit wins.
+- The config is read as text, without running JavaScript: a rule whose value is a variable or a function call is skipped.
+
 ## Version Management Commands
 
 ### Version Iteration
@@ -225,71 +242,41 @@ The version incrementation follows semantic versioning principles, increasing th
 - [main.rs](file://src/main.rs#L145-L150)
 - [readme.md](file://readme.md#L301-L310)
 
-### Cargo.toml Synchronization
+### Manifest Synchronization
 
-Synchronizes the version in Cargo.toml with the current version.
-
-[SPEC SYMBOL](file://src/main.rs#L155-L160)
+Copies the version from the version file into the project's manifests. Each flag needs `--version-file`; add `--version-iterate` to bump the version first.
 
 **Syntax**:
 ```bash
-aicommit --version-file <path> --version-iterate --version-cargo
+aicommit --version-file <path> --version-iterate [--version-cargo] [--version-npm] [--version-python] [--version-gradle] [--version-maven] [--version-helm]
 ```
 
 **Parameters**:
-- `--version-cargo`: Update version in Cargo.toml and Cargo.lock
+- `--version-cargo`: `Cargo.toml` (`[package]`, or `[workspace.package]` for a workspace). When there is a `Cargo.lock`, runs `cargo update --workspace` (offline first) so the lock entries of the workspace's own packages match; cargo must be in PATH then
+- `--version-npm`: `package.json`, plus the top-level and `packages[""]` versions in `package-lock.json` or `npm-shrinkwrap.json` when present
+- `--version-python`: every file with a literal version: `pyproject.toml` (`[project]` or `[tool.poetry]`), `setup.cfg` (`[metadata]`) and the `version=` argument in `setup.py`. A dynamic version (`dynamic = ["version"]`, `attr:`) is left alone
+- `--version-gradle`: `version=` in `gradle.properties`; without one, the first `version` assignment in `build.gradle.kts` or `build.gradle`
+- `--version-maven`: the project's own `<version>` in `pom.xml` (not the parent's or a dependency's). For `<version>${revision}</version>` it updates the `<revision>` property instead
+- `--version-helm`: `version` and `appVersion` in `Chart.yaml`; when the project root has no chart, in each `charts/*/Chart.yaml`
 
 **Return Values**:
-- Success: Updates version in Cargo.toml and Cargo.lock
-- Failure: Exits with error if files cannot be read/written or cargo update fails
+- Success: the files are updated and staged
+- Failure: exits with an error when `--version-file` is missing or empty, or a manifest is missing or has no version to update
 
 **Behavioral Side Effects**:
-- Modifies Cargo.toml (package version)
-- Modifies Cargo.lock (package version)
-- Executes `cargo update` command to ensure lockfile consistency
-- Requires cargo to be available in PATH
-
-This command updates both the manifest file (Cargo.toml) and the lockfile (Cargo.lock) to maintain consistency. After modifying Cargo.lock directly, it runs `cargo update --package aicommit` to ensure the lockfile remains valid and properly formatted.
+- Only the version value changes: formatting, key order and comments stay as they were
+- Only the files the version step changed are staged; other edits in the working tree are committed only with `--add`
 
 ```mermaid
 flowchart TD
-A[Read Current Version] --> B[Update Cargo.toml]
-B --> C[Update Cargo.lock]
-C --> D[Run cargo update]
-D --> E[Success]
-D --> F[Failure Handler]
+A[Read the version file] --> B{--version-iterate?}
+B --> |Yes| C[Increment and write it]
+B --> |No| D[Use it as is]
+C --> E[Update each chosen manifest]
+D --> E
+E --> F[Stage the changed files]
+F --> G[Generate the message and commit]
 ```
-
-**Diagram sources**
-- [main.rs](file://src/main.rs#L155-L160)
-
-### package.json Synchronization
-
-Synchronizes the version in package.json with the current version.
-
-[SPEC SYMBOL](file://src/main.rs#L165-L170)
-
-**Syntax**:
-```bash
-aicommit --version-file <path> --version-iterate --version-npm
-```
-
-**Parameters**:
-- `--version-npm`: Update version in package.json
-
-**Return Values**:
-- Success: Updates version in package.json
-- Failure: Exits with error if file cannot be read/written or JSON parsing fails
-
-**Behavioral Side Effects**:
-- Modifies package.json file
-- Preserves existing JSON structure and formatting
-- Updates only the "version" field
-
-The implementation uses serde_json to parse and modify the package.json file, ensuring that the updated file maintains proper JSON formatting while only changing the version field. This preserves comments and formatting in the original file as much as possible.
-
-**Section sources**
-- [main.rs](file://src/main.rs#L165-L170)
 
 ### GitHub Version Update
 
@@ -332,6 +319,27 @@ E --> G[Failure Handler]
 - [main.rs](file://src/main.rs#L175-L180)
 
 ## Configuration Utilities
+
+### Init
+
+Sets up aicommit for the current repository. Every step is skipped when it is already done, so running it again is safe.
+
+**Syntax**:
+```bash
+aicommit --init
+```
+
+**Steps**:
+1. **Provider**: if `~/.aicommit.json` has no provider, runs the same wizard as `--add-provider`. Otherwise it shows the active provider. A config file that does not parse stops the command; it is never replaced.
+2. **.gitignore**: if the repository root has none, offers to create one from `~/.default_gitignore`.
+3. **Hook**: if the `prepare-commit-msg` hook is not installed, offers to install it (same as `--hook=install`).
+4. **Message options**: optionally asks for the language, gitmoji and the maximum subject length, and saves them as `AICOMMIT_LOCALE`, `AICOMMIT_GITMOJI` and `AICOMMIT_MAX_LENGTH` in the repository's `.env`. Other lines of `.env` are kept. If `.env` is not ignored by git, offers to add it to `.gitignore`.
+5. **commitlint**: reports a commitlint config if there is one; its rules are used without setup.
+
+**Return Values**:
+- Success: exits with code 0.
+- Failure: exits with code 1 outside a git repository or without an interactive terminal.
+
 
 ### Add Provider
 
@@ -540,7 +548,7 @@ aicommit commands have several important behavioral side effects that affect bot
 
 ### Automatic Staging
 
-When using the `--add` flag, aicommit automatically stages all changes in the repository using `git add .`. This bypasses the need for manual staging and ensures that all modified files are included in the commit.
+When using the `--add` flag, aicommit automatically stages all changes in the repository using `git add -A`, deleted files included. This bypasses the need for manual staging and ensures that all modified files are included in the commit.
 
 [SPEC SYMBOL](file://src/main.rs#L90-L95)
 

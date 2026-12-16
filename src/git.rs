@@ -6,18 +6,21 @@ use serde_json::json;
 use crate::types::*;
 use crate::{MAX_DIFF_CHARS, MAX_FILE_DIFF_CHARS};
 use crate::utils::{get_safe_slice_length, parse_duration, save_simple_free_config};
-use crate::version::{update_version_file, update_cargo_version, update_npm_version, update_github_version};
+use crate::version::{
+    update_cargo_version, update_github_version, update_gradle_version, update_helm_version,
+    update_maven_version, update_npm_version, update_python_version, update_version_file,
+    VersionSync,
+};
 use crate::models::{get_available_free_models, fallback_to_preferred_models, find_best_available_model, record_model_failure, record_model_success};
 use crate::ignore::filter_diff_by_ignore_patterns;
-use crate::prompt::{build_prompt, chat_request_body, finish, is_reasoning_model, token_budget, PromptOptions};
+use crate::prompt::{build_prompt, chat_request_body, finish, is_reasoning_model, split_reasoning, token_budget, PromptOptions};
 use crate::providers::select_provider;
 
 /// Get the HTTPS URL of a git remote. Converts SSH URLs to HTTPS format.
 /// Returns None if the remote URL cannot be determined.
 fn get_remote_https_url(remote_name: &str) -> Option<String> {
-    let output = Command::new("sh")
-        .arg("-c")
-        .arg(format!("git remote get-url {}", remote_name))
+    let output = Command::new("git")
+        .args(["remote", "get-url", remote_name])
         .output()
         .ok()?;
 
@@ -65,66 +68,47 @@ pub fn process_git_diff_output(diff: &str, skip_aicommitignore: bool) -> String 
     if diff.len() <= MAX_DIFF_CHARS {
         return diff;
     }
-    
-    // Split the diff into file sections
-    let file_pattern = r"(?m)^diff --git ";
-    let sections: Vec<&str> = diff.split(file_pattern).collect();
-    
-    // First segment is empty or small header - keep it as is
-    let mut processed = if !sections.is_empty() && !sections[0].trim().is_empty() {
-        sections[0].to_string()
-    } else {
-        String::new()
-    };
-    
-    // Process each file section
-    for (i, section) in sections.iter().enumerate().skip(1) {
-        // Skip empty sections
-        if section.trim().is_empty() {
-            continue;
-        }
-        
-        // Add the "diff --git " prefix back (we split on it, so it's missing)
-        processed.push_str("diff --git ");
-        
-        // Check if this section is too large
+
+    // Cut each large file first, so one big file does not push the others out.
+    let mut processed = String::with_capacity(MAX_DIFF_CHARS);
+    for section in split_file_sections(&diff) {
         if section.len() > MAX_FILE_DIFF_CHARS {
-            // Find the file name from the section
-            let _file_name = if let Some(end) = section.find('\n') {
-                section[..end].trim()
-            } else {
-                section.trim()
-            };
-            
-            // Take the header part (usually 4-5 lines) - this includes the file name, index, and --- +++ lines
-            let _header_end = section.lines().take(5).collect::<Vec<&str>>().join("\n").len();
-            
-            // Take the beginning of the diff content - safely truncate at char boundary
-            let safe_len = get_safe_slice_length(section, MAX_FILE_DIFF_CHARS.min(section.len()));
-            let content = &section[..safe_len];
-            
-            // Add truncation notice for this specific file
-            processed.push_str(&format!("{}\n\n[... diff for this file truncated due to length ...]", content));
+            let safe_len = get_safe_slice_length(section, MAX_FILE_DIFF_CHARS);
+            processed.push_str(&section[..safe_len]);
+            processed.push_str("\n\n[... diff for this file truncated due to length ...]\n");
         } else {
-            // Section is small enough, add it as is
             processed.push_str(section);
         }
-        
-        // Add separating newline if needed
-        if i < sections.len() - 1 && !processed.ends_with('\n') {
-            processed.push('\n');
-        }
     }
-    
+
     // Final overall truncation check (as a safety measure)
     if processed.len() > MAX_DIFF_CHARS {
         let safe_len = get_safe_slice_length(&processed, MAX_DIFF_CHARS - 100);
-        processed = format!("{}...\n\n[... total diff truncated due to length (first {} chars shown) ...]", 
-            &processed[..safe_len], 
+        processed = format!("{}...\n\n[... total diff truncated due to length (first {} chars shown) ...]",
+            &processed[..safe_len],
             safe_len);
     }
-    
+
     processed
+}
+
+/// Splits a diff before each "diff --git " line; each part starts with its own
+/// header line, and text before the first one is a part of its own.
+fn split_file_sections(diff: &str) -> Vec<&str> {
+    let mut starts: Vec<usize> = diff
+        .match_indices("diff --git ")
+        .map(|(i, _)| i)
+        .filter(|&i| i == 0 || diff.as_bytes()[i - 1] == b'\n')
+        .collect();
+    if starts.first() != Some(&0) {
+        starts.insert(0, 0);
+    }
+    starts
+        .iter()
+        .enumerate()
+        .map(|(n, &start)| &diff[start..starts.get(n + 1).copied().unwrap_or(diff.len())])
+        .filter(|s| !s.is_empty())
+        .collect()
 }
 
 // From: 028_function_watch_and_commit.rs
@@ -149,9 +133,10 @@ pub async fn watch_and_commit(config: &Config, cli: &Cli) -> Result<(), String> 
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         
         // Get list of modified files
-        let output = Command::new("sh")
-            .arg("-c")
-            .arg("git ls-files -m -o --exclude-standard")
+        let output = Command::new("git")
+            // -z: names come NUL-separated and unquoted, so names with quotes,
+            // spaces or non-ASCII characters reach git add unchanged.
+            .args(["ls-files", "-z", "-m", "-o", "--exclude-standard"])
             .output()
             .map_err(|e| format!("Failed to check modified files: {}", e))?;
 
@@ -160,7 +145,8 @@ pub async fn watch_and_commit(config: &Config, cli: &Cli) -> Result<(), String> 
         }
 
         let modified_files = String::from_utf8_lossy(&output.stdout)
-            .lines()
+            .split('\0')
+            .filter(|s| !s.is_empty())
             .map(|s| s.to_string())
             .collect::<Vec<String>>();
 
@@ -169,9 +155,9 @@ pub async fn watch_and_commit(config: &Config, cli: &Cli) -> Result<(), String> 
             for file in &modified_files {
                 // Проверяем, действительно ли содержимое файла изменилось
                 // Получаем хеш содержимого файла
-                let hash_output = Command::new("sh")
-                    .arg("-c")
-                    .arg(&format!("git hash-object \"{}\"", file.replace("\"", "\\\"")))
+                let hash_output = Command::new("git")
+                    .args(["hash-object", "--"])
+                    .arg(file)
                     .output();
                 
                 match hash_output {
@@ -213,9 +199,9 @@ pub async fn watch_and_commit(config: &Config, cli: &Cli) -> Result<(), String> 
                                 }
                             } else {
                                 // If no wait-for-edit delay specified, immediately add the file
-                                let git_add = Command::new("sh")
-                                    .arg("-c")
-                                    .arg(&format!("git add \"{}\"", file.replace("\"", "\\\"")))
+                                let git_add = Command::new("git")
+                                    .args(["add", "--"])
+                                    .arg(file)
                                     .output()
                                     .map_err(|e| format!("Failed to add file: {}", e))?;
 
@@ -261,9 +247,9 @@ pub async fn watch_and_commit(config: &Config, cli: &Cli) -> Result<(), String> 
                                 waiting_files.insert(file.clone(), std::time::Instant::now());
                             }
                         } else {
-                            let git_add = Command::new("sh")
-                                .arg("-c")
-                                .arg(&format!("git add \"{}\"", file.replace("\"", "\\\"")))
+                            let git_add = Command::new("git")
+                                .args(["add", "--"])
+                                .arg(file)
                                 .output()
                                 .map_err(|e| format!("Failed to add file: {}", e))?;
 
@@ -307,9 +293,9 @@ pub async fn watch_and_commit(config: &Config, cli: &Cli) -> Result<(), String> 
                 for file in &files_to_commit {
                     println!("File ready for commit: {} (stable for {:?})", file, delay);
                     
-                    let git_add = Command::new("sh")
-                        .arg("-c")
-                        .arg(&format!("git add \"{}\"", file.replace("\"", "\\\"")))
+                    let git_add = Command::new("git")
+                        .args(["add", "--"])
+                        .arg(file)
                         .output()
                         .map_err(|e| format!("Failed to add file: {}", e))?;
 
@@ -330,9 +316,9 @@ pub async fn watch_and_commit(config: &Config, cli: &Cli) -> Result<(), String> 
                                 for file in files_to_commit {
                                     waiting_files.remove(&file);
                                     // Также обновляем хеш после коммита
-                                    if let Ok(output) = Command::new("sh")
-                                        .arg("-c")
-                                        .arg(&format!("git hash-object \"{}\"", file.replace("\"", "\\\"")))
+                                    if let Ok(output) = Command::new("git")
+                                        .args(["hash-object", "--"])
+                                        .arg(&file)
                                         .output() {
                                         if output.status.success() {
                                             let new_hash = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -352,11 +338,24 @@ pub async fn watch_and_commit(config: &Config, cli: &Cli) -> Result<(), String> 
 }
 
 // From: 030_function_get_git_diff.rs
+/// --add: stages everything, new, changed and deleted files in the whole
+/// repository, also when aicommit runs in a subdirectory.
+pub fn stage_all() -> Result<(), String> {
+    let add_output = Command::new("git")
+        .args(["add", "-A"])
+        .output()
+        .map_err(|e| format!("Failed to execute git add: {}", e))?;
+
+    if !add_output.status.success() {
+        return Err(String::from_utf8_lossy(&add_output.stderr).to_string());
+    }
+    Ok(())
+}
+
 pub fn get_git_diff(cli: &Cli) -> Result<String, String> {
     // First check if current directory is a git repository
-    let is_git_repo = Command::new("sh")
-        .arg("-c")
-        .arg("git rev-parse --is-inside-work-tree")
+    let is_git_repo = Command::new("git")
+        .args(["rev-parse", "--is-inside-work-tree"])
         .output()
         .map(|output| output.status.success())
         .unwrap_or(false);
@@ -365,30 +364,8 @@ pub fn get_git_diff(cli: &Cli) -> Result<String, String> {
         return Err("Current directory is not a git repository".to_string());
     }
 
-    // Check for unstaged changes first
-    let status_output = Command::new("sh")
-        .arg("-c")
-        .arg("git status --porcelain")
-        .output()
-        .map_err(|e| format!("Failed to execute git status: {}", e))?;
-
-    let status = String::from_utf8_lossy(&status_output.stdout).to_string();
-    
-    // If --add flag is set and there are unstaged changes, add them
-    if cli.add && status.lines().any(|line| {
-        line.starts_with(" M") || // Modified but not staged
-        line.starts_with("MM") || // Modified and staged with new modifications
-        line.starts_with("??")    // Untracked files
-    }) {
-        let add_output = Command::new("sh")
-            .arg("-c")
-            .arg("git add .")
-            .output()
-            .map_err(|e| format!("Failed to execute git add: {}", e))?;
-
-        if !add_output.status.success() {
-            return Err(String::from_utf8_lossy(&add_output.stderr).to_string());
-        }
+    if cli.add {
+        stage_all()?;
     }
 
     if cli.amend {
@@ -397,12 +374,11 @@ pub fn get_git_diff(cli: &Cli) -> Result<String, String> {
 
     // Try to get diff of staged changes. Without a commit to make (--dry-run,
     // --clipboard), fall back to unstaged changes when nothing is staged.
-    let diff_cmd = if cli.dry_run || cli.clipboard {
+    let diff_args: &[&str] = if cli.dry_run || cli.clipboard {
         // For dry run, try to get changes in a more robust way
         // First try --cached, and if it fails, try without --cached
-        match Command::new("sh")
-            .arg("-c")
-            .arg("git diff --cached")
+        match Command::new("git")
+            .args(["diff", "--cached"])
             .output() {
                 Ok(output) if output.status.success() => {
                     let diff = String::from_utf8_lossy(&output.stdout).to_string();
@@ -410,19 +386,18 @@ pub fn get_git_diff(cli: &Cli) -> Result<String, String> {
                         return Ok(diff);
                     }
                     // If no staged changes, fall back to unstaged changes
-                    "git diff"
+                    &["diff"]
                 },
-                _ => "git diff" // Fall back to unstaged changes
+                _ => &["diff"] // Fall back to unstaged changes
             }
     } else {
-        "git diff --cached"
+        &["diff", "--cached"]
     };
 
-    let diff_output = Command::new("sh")
-        .arg("-c")
-        .arg(diff_cmd)
+    let diff_output = Command::new("git")
+        .args(diff_args)
         .output()
-        .map_err(|e| format!("Failed to execute {}: {}", diff_cmd, e))?;
+        .map_err(|e| format!("Failed to execute git {}: {}", diff_args.join(" "), e))?;
 
     if !diff_output.status.success() {
         return Err(format!("Git diff command failed: {}", String::from_utf8_lossy(&diff_output.stderr)));
@@ -569,54 +544,64 @@ fn remotes_containing_head() -> Vec<String> {
 
 // From: 034_function_run_commit.rs
 pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
+    if cli.by_file || cli.by_feature {
+        return crate::split::run_split(config, cli).await;
+    }
+
     // Before any version bump or staging, so a run that cannot ask leaves nothing behind.
     if cli.generate.is_some() {
         crate::interactive::require_terminal()?;
     }
 
     // Update versions if specified
-    let mut new_version = String::new();
+    // Bump the version file and copy the version into the chosen manifests.
+    // Only the files this step changed are staged.
+    let syncs: [(bool, &str, VersionSync); 6] = [
+        (cli.version_cargo, "--version-cargo", update_cargo_version),
+        (cli.version_npm, "--version-npm", update_npm_version),
+        (cli.version_python, "--version-python", update_python_version),
+        (cli.version_gradle, "--version-gradle", update_gradle_version),
+        (cli.version_maven, "--version-maven", update_maven_version),
+        (cli.version_helm, "--version-helm", update_helm_version),
+    ];
+    let mut version_flags: Vec<&str> = Vec::new();
+    if cli.version_iterate {
+        version_flags.push("--version-iterate");
+    }
+    version_flags.extend(syncs.iter().filter(|(on, _, _)| *on).map(|(_, flag, _)| *flag));
+    if cli.version_github {
+        version_flags.push("--version-github");
+    }
 
-    // Update version in version file
+    let mut new_version = String::new();
+    let mut version_changes: Vec<String> = Vec::new();
     if let Some(version_file) = cli.version_file.as_ref() {
         if cli.version_iterate {
-            update_version_file(version_file).await?;
+            update_version_file(version_file)?;
+            version_changes.push(version_file.clone());
         }
-
-        new_version = tokio::fs::read_to_string(version_file)
-            .await
+        new_version = std::fs::read_to_string(version_file)
             .map_err(|e| format!("Failed to read version file: {}", e))?
             .trim()
             .to_string();
-    }
-
-    // Update version in Cargo.toml
-    if cli.version_cargo {
-        if new_version.is_empty() {
-            return Err("Error: --version-file must be specified when using --version-cargo".to_string());
+        if new_version.is_empty() && !version_flags.is_empty() {
+            return Err(format!("Error: the version file {} is empty", version_file));
         }
-        update_cargo_version(&new_version).await?;
+    } else if let Some(flag) = version_flags.first() {
+        return Err(format!("Error: --version-file must be specified when using {}", flag));
     }
 
-    // Update version in package.json
-    if cli.version_npm {
-        if new_version.is_empty() {
-            return Err("Error: --version-file must be specified when using --version-npm".to_string());
+    for (on, _, update) in syncs {
+        if on {
+            version_changes.extend(update(&new_version)?);
         }
-        update_npm_version(&new_version).await?;
     }
 
-    // The release tag is created after the commit (below), so it points at the
-    // commit that contains the new version.
-    if cli.version_github && new_version.is_empty() {
-        return Err("Error: --version-file must be specified when using --version-github".to_string());
-    }
-
-    // Stage version changes if any version flags were used
-    if cli.version_iterate || cli.version_cargo || cli.version_npm || cli.version_github {
-        let add_output = Command::new("sh")
-            .arg("-c")
-            .arg("git add .")
+    if !version_changes.is_empty() {
+        let add_output = Command::new("git")
+            .arg("add")
+            .arg("--")
+            .args(&version_changes)
             .output()
             .map_err(|e| format!("Failed to execute git add: {}", e))?;
 
@@ -646,7 +631,7 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
         match crate::interactive::choose_message(config, &mut active_provider, &diff, cli, action).await? {
             Some(message) => message,
             None => {
-                if cli.version_iterate || cli.version_cargo || cli.version_npm {
+                if !version_changes.is_empty() {
                     println!("Cancelled, nothing committed. The version changes stay staged.");
                 } else {
                     println!("Cancelled, nothing committed.");
@@ -710,156 +695,164 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
         println!("Commit successfully created.");
     }
 
-    // Pull changes if --pull flag is set
+    sync_remotes(cli)
+}
+
+/// --pull, then --push or --push-all, after a commit.
+pub fn sync_remotes(cli: &Cli) -> Result<(), String> {
     if cli.pull {
-        // Проверяем, имеет ли текущая ветка upstream
-        let check_upstream = Command::new("sh")
-            .arg("-c")
-            .arg("git rev-parse --abbrev-ref --symbolic-full-name @{upstream} 2>/dev/null || echo \"\"")
+        pull_changes()?;
+    }
+    if cli.push || cli.push_all {
+        push_changes(cli)?;
+    }
+    Ok(())
+}
+
+/// Pulls the current branch, setting its upstream when the branch exists on
+/// origin. A branch that is not on origin yet has nothing to pull: the step is
+/// skipped and a push can still follow.
+fn pull_changes() -> Result<(), String> {
+    // Проверяем, имеет ли текущая ветка upstream
+    let check_upstream = Command::new("git")
+        .args(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])
+        .output()
+        .map_err(|e| format!("Failed to check upstream branch: {}", e))?;
+
+    let has_upstream = check_upstream.status.success()
+        && !String::from_utf8_lossy(&check_upstream.stdout).trim().is_empty();
+
+    // Получаем имя текущей ветки
+    let branch_output = Command::new("git")
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .output()
+        .map_err(|e| format!("Failed to get current branch name: {}", e))?;
+
+    let branch_name = String::from_utf8_lossy(&branch_output.stdout).trim().to_string();
+
+    if !has_upstream {
+        // Проверяем существование удаленной ветки
+        let remote_branch_check = Command::new("git")
+            .args(["ls-remote", "--heads", "origin"])
+            .arg(format!("refs/heads/{}", branch_name))
+            .output()
+            .map_err(|e| format!("Failed to check remote branch: {}", e))?;
+
+        let remote_branch_exists = remote_branch_check.status.success()
+            && !String::from_utf8_lossy(&remote_branch_check.stdout).trim().is_empty();
+
+        if remote_branch_exists {
+            // Настраиваем upstream для существующей удаленной ветки
+            let remote_url_info = get_remote_https_url("origin")
+                .map(|url| format!(" ({})", url))
+                .unwrap_or_default();
+            println!("Setting upstream for branch '{}' to 'origin/{}'{}", branch_name, branch_name, remote_url_info);
+            let set_upstream = Command::new("git")
+                .arg("branch")
+                .arg(format!("--set-upstream-to=origin/{}", branch_name))
+                .arg(&branch_name)
+                .output()
+                .map_err(|e| format!("Failed to set upstream: {}", e))?;
+
+            if !set_upstream.status.success() {
+                return Err(String::from_utf8_lossy(&set_upstream.stderr).to_string());
+            }
+        } else {
+            // Если удаленная ветка не существует, пропускаем pull
+            println!("Skipping pull: remote branch 'origin/{}' does not exist yet", branch_name);
+            return Ok(());
+        }
+    }
+
+    let pull_output = Command::new("git")
+        .args(["pull", "--no-rebase", "--no-edit"])
+        .output()
+        .map_err(|e| format!("Failed to execute git pull: {}", e))?;
+
+    if !pull_output.status.success() {
+        let error_msg = String::from_utf8_lossy(&pull_output.stderr);
+        if error_msg.contains("Automatic merge failed") {
+            return Err("Automatic merge failed. Please resolve conflicts manually.".to_string());
+        }
+
+        return Err(format!("Failed to pull changes: {}", error_msg));
+    }
+
+    println!("Successfully pulled changes.");
+    Ok(())
+}
+
+/// Pushes the current branch to origin (setting the upstream when it has none),
+/// or to every remote with --push-all.
+fn push_changes(cli: &Cli) -> Result<(), String> {
+    // Получаем имя текущей ветки
+    let branch_output = Command::new("git")
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .output()
+        .map_err(|e| format!("Failed to get current branch name: {}", e))?;
+
+    let branch_name = String::from_utf8_lossy(&branch_output.stdout).trim().to_string();
+
+    // Determine which remotes to push to
+    let remotes: Vec<String> = if cli.push_all {
+        let remotes_output = Command::new("git")
+            .arg("remote")
+            .output()
+            .map_err(|e| format!("Failed to list git remotes: {}", e))?;
+
+        let remotes_str = String::from_utf8_lossy(&remotes_output.stdout).trim().to_string();
+        if remotes_str.is_empty() {
+            return Err("No remotes configured. Add a remote first with `git remote add`.".to_string());
+        }
+        remotes_str.lines().map(|s| s.to_string()).collect()
+    } else {
+        vec!["origin".to_string()]
+    };
+
+    for remote in &remotes {
+        // Проверяем, имеет ли текущая ветка upstream для данного remote
+        let check_upstream = Command::new("git")
+            .args(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])
             .output()
             .map_err(|e| format!("Failed to check upstream branch: {}", e))?;
 
-        let has_upstream = !String::from_utf8_lossy(&check_upstream.stdout).trim().is_empty();
+        let has_upstream_for_remote = check_upstream.status.success()
+            && String::from_utf8_lossy(&check_upstream.stdout).trim() == format!("{}/{}", remote, branch_name);
 
-        // Получаем имя текущей ветки
-        let branch_output = Command::new("sh")
-            .arg("-c")
-            .arg("git rev-parse --abbrev-ref HEAD")
-            .output()
-            .map_err(|e| format!("Failed to get current branch name: {}", e))?;
+        let remote_url_info = get_remote_https_url(remote)
+            .map(|url| format!(" ({})", url))
+            .unwrap_or_default();
 
-        let branch_name = String::from_utf8_lossy(&branch_output.stdout).trim().to_string();
-
-        if !has_upstream {
-            // Проверяем существование удаленной ветки
-            let remote_branch_check = Command::new("sh")
-                .arg("-c")
-                .arg(format!("git ls-remote --heads origin {} | wc -l", branch_name))
-                .output()
-                .map_err(|e| format!("Failed to check remote branch: {}", e))?;
-
-            let remote_branch_exists = String::from_utf8_lossy(&remote_branch_check.stdout)
-                .trim()
-                .parse::<i32>()
-                .unwrap_or(0) > 0;
-
-            if remote_branch_exists {
-                // Настраиваем upstream для существующей удаленной ветки
-                let remote_url_info = get_remote_https_url("origin")
-                    .map(|url| format!(" ({})", url))
-                    .unwrap_or_default();
-                println!("Setting upstream for branch '{}' to 'origin/{}'{}", branch_name, branch_name, remote_url_info);
-                let set_upstream = Command::new("sh")
-                    .arg("-c")
-                    .arg(format!("git branch --set-upstream-to=origin/{} {}", branch_name, branch_name))
-                    .output()
-                    .map_err(|e| format!("Failed to set upstream: {}", e))?;
-
-                if !set_upstream.status.success() {
-                    return Err(String::from_utf8_lossy(&set_upstream.stderr).to_string());
-                }
-            } else {
-                // Если удаленная ветка не существует, пропускаем pull
-                println!("Skipping pull: remote branch 'origin/{}' does not exist yet", branch_name);
-                return Ok(());
-            }
-        }
-
-        let pull_output = Command::new("sh")
-            .arg("-c")
-            .arg("git pull --no-rebase --no-edit")
-            .output()
-            .map_err(|e| format!("Failed to execute git pull: {}", e))?;
-
-        if !pull_output.status.success() {
-            let error_msg = String::from_utf8_lossy(&pull_output.stderr);
-            if error_msg.contains("Automatic merge failed") {
-                return Err("Automatic merge failed. Please resolve conflicts manually.".to_string());
-            }
-
-            return Err(format!("Failed to pull changes: {}", error_msg));
-        }
-
-        println!("Successfully pulled changes.");
-    }
-
-    // Push changes if --push or --push-all flag is set
-    if cli.push || cli.push_all {
-        // Получаем имя текущей ветки
-        let branch_output = Command::new("sh")
-            .arg("-c")
-            .arg("git rev-parse --abbrev-ref HEAD")
-            .output()
-            .map_err(|e| format!("Failed to get current branch name: {}", e))?;
-
-        let branch_name = String::from_utf8_lossy(&branch_output.stdout).trim().to_string();
-
-        // Determine which remotes to push to
-        let remotes: Vec<String> = if cli.push_all {
-            let remotes_output = Command::new("sh")
-                .arg("-c")
-                .arg("git remote")
-                .output()
-                .map_err(|e| format!("Failed to list git remotes: {}", e))?;
-
-            let remotes_str = String::from_utf8_lossy(&remotes_output.stdout).trim().to_string();
-            if remotes_str.is_empty() {
-                return Err("No remotes configured. Add a remote first with `git remote add`.".to_string());
-            }
-            remotes_str.lines().map(|s| s.to_string()).collect()
+        let push_args: Vec<&str> = if has_upstream_for_remote || remotes.len() > 1 {
+            // For multi-remote or when upstream exists, push explicitly to the remote
+            vec!["push", remote.as_str(), branch_name.as_str()]
         } else {
-            vec!["origin".to_string()]
+            // Single remote without upstream — set it up
+            println!("Setting upstream for branch '{}' to '{}/{}'{}", branch_name, remote, branch_name, remote_url_info);
+            vec!["push", "--set-upstream", remote.as_str(), branch_name.as_str()]
         };
 
-        for remote in &remotes {
-            // Проверяем, имеет ли текущая ветка upstream для данного remote
-            let check_upstream = Command::new("sh")
-                .arg("-c")
-                .arg(format!("git rev-parse --abbrev-ref --symbolic-full-name @{{upstream}} 2>/dev/null | grep -q '^{}/{}$' && echo ok || echo \"\"", remote, branch_name))
-                .output()
-                .map_err(|e| format!("Failed to check upstream branch: {}", e))?;
+        let push_output = Command::new("git")
+            .args(&push_args)
+            .output()
+            .map_err(|e| format!("Failed to execute git push to {}: {}", remote, e))?;
 
-            let has_upstream_for_remote = String::from_utf8_lossy(&check_upstream.stdout).trim() == "ok";
-
-            let remote_url_info = get_remote_https_url(remote)
-                .map(|url| format!(" ({})", url))
-                .unwrap_or_default();
-
-            let push_cmd = if has_upstream_for_remote || remotes.len() > 1 {
-                // For multi-remote or when upstream exists, push explicitly to the remote
-                format!("git push {} {}", remote, branch_name)
-            } else if !has_upstream_for_remote {
-                // Single remote without upstream — set it up
-                println!("Setting upstream for branch '{}' to '{}/{}'{}", branch_name, remote, branch_name, remote_url_info);
-                format!("git push --set-upstream {} {}", remote, branch_name)
-            } else {
-                "git push".to_string()
-            };
-
-            let push_output = Command::new("sh")
-                .arg("-c")
-                .arg(&push_cmd)
-                .output()
-                .map_err(|e| format!("Failed to execute git push to {}: {}", remote, e))?;
-
-            if !push_output.status.success() {
-                let stderr = String::from_utf8_lossy(&push_output.stderr).to_string();
-                eprintln!("Failed to push to {}{}: {}", remote, remote_url_info, stderr.trim());
-                if !cli.push_all {
-                    return Err(stderr);
-                }
-                // For --push-all, continue to next remote even if one fails
-                continue;
+        if !push_output.status.success() {
+            let stderr = String::from_utf8_lossy(&push_output.stderr).to_string();
+            eprintln!("Failed to push to {}{}: {}", remote, remote_url_info, stderr.trim());
+            if !cli.push_all {
+                return Err(stderr);
             }
-
-            println!("Changes successfully pushed to {}/{}{}.", remote, branch_name, remote_url_info);
+            // For --push-all, continue to next remote even if one fails
+            continue;
         }
 
-        if cli.push_all {
-            println!("Push to all remotes completed ({} remote(s)).", remotes.len());
-        }
+        println!("Changes successfully pushed to {}/{}{}.", remote, branch_name, remote_url_info);
     }
 
+    if cli.push_all {
+        println!("Push to all remotes completed ({} remote(s)).", remotes.len());
+    }
     Ok(())
 }
 
@@ -873,6 +866,57 @@ pub async fn generate_with_retry(
     diff: &str,
     cli: &Cli,
 ) -> Result<(String, UsageInfo), String> {
+    ask_with_retry(config, provider, &Ask::Message(diff), cli).await
+}
+
+/// What a request asks the model for.
+pub enum Ask<'a> {
+    /// A commit message for this diff, shaped by the message options of the run.
+    Message(&'a str),
+    /// A plain answer to a ready prompt, such as the file groups of --by-feature.
+    Text(&'a str),
+}
+
+impl Ask<'_> {
+    /// The prompt to send, and the message options when the answer is a commit message.
+    fn prepare(&self, cli: &Cli) -> (String, Option<PromptOptions>) {
+        match self {
+            Ask::Message(diff) => {
+                let (prompt, opts) = prepare_prompt(diff, cli);
+                (prompt, Some(opts))
+            }
+            Ask::Text(prompt) => (prompt.to_string(), None),
+        }
+    }
+}
+
+/// Turns a raw reply into the answer: the finished commit message, or for
+/// `Ask::Text` the reply without its reasoning blocks.
+fn finish_reply(raw: &str, opts: &Option<PromptOptions>, verbose: bool) -> Result<String, String> {
+    if let Some(opts) = opts {
+        return finish(raw, opts, verbose);
+    }
+    let (text, reasoning) = split_reasoning(raw);
+    if verbose {
+        if let Some(reasoning) = reasoning {
+            println!("\n=== Model reasoning ===\n{}", reasoning);
+        }
+    }
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("The model returned an empty reply".to_string());
+    }
+    Ok(text.to_string())
+}
+
+/// `generate_with_retry` for any request: retries a failed call up to
+/// `retry_attempts` times, with notes on stderr.
+pub async fn ask_with_retry(
+    config: &Config,
+    provider: &mut ProviderConfig,
+    ask: &Ask<'_>,
+    cli: &Cli,
+) -> Result<(String, UsageInfo), String> {
     let mut attempt_count = 0;
     loop {
         if attempt_count > 0 {
@@ -881,12 +925,12 @@ pub async fn generate_with_retry(
         }
 
         let result = match provider {
-            ProviderConfig::OpenRouter(c) => generate_openrouter_commit_message(c, diff, cli).await,
-            ProviderConfig::Ollama(c) => generate_ollama_commit_message(c, diff, cli).await,
-            ProviderConfig::OpenAICompatible(c) => generate_openai_compatible_commit_message(c, diff, cli).await,
-            ProviderConfig::SimpleFreeOpenRouter(c) => generate_simple_free_commit_message(c, diff, cli).await,
-            ProviderConfig::ClaudeCode(c) => generate_claude_code_commit_message(c, diff, cli).await,
-            ProviderConfig::OpenCode(c) => generate_opencode_commit_message(c, diff, cli).await,
+            ProviderConfig::OpenRouter(c) => generate_openrouter_commit_message(c, ask, cli).await,
+            ProviderConfig::Ollama(c) => generate_ollama_commit_message(c, ask, cli).await,
+            ProviderConfig::OpenAICompatible(c) => generate_openai_compatible_commit_message(c, ask, cli).await,
+            ProviderConfig::SimpleFreeOpenRouter(c) => generate_simple_free_commit_message(c, ask, cli).await,
+            ProviderConfig::ClaudeCode(c) => generate_claude_code_commit_message(c, ask, cli).await,
+            ProviderConfig::OpenCode(c) => generate_opencode_commit_message(c, ask, cli).await,
         };
 
         match result {
@@ -1018,6 +1062,48 @@ fn wait_with_deadline(
     })
 }
 
+#[cfg(test)]
+mod diff_tests {
+    use super::{process_git_diff_output, split_file_sections};
+    use crate::MAX_DIFF_CHARS;
+
+    fn file_diff(name: &str, lines: usize) -> String {
+        let mut s = format!("diff --git a/{0} b/{0}\n--- a/{0}\n+++ b/{0}\n@@ -0,0 +1,{1} @@\n", name, lines);
+        for i in 0..lines {
+            s.push_str(&format!("+line {} of {}\n", i, name));
+        }
+        s
+    }
+
+    #[test]
+    fn large_files_are_cut_one_by_one() {
+        let big = file_diff("big.txt", 600);
+        let small = file_diff("small.txt", 3);
+        let other = file_diff("other.txt", 400);
+        let diff = format!("{}{}{}", big, small, other);
+        assert!(diff.len() > MAX_DIFF_CHARS);
+        let out = process_git_diff_output(&diff, true);
+        assert!(out.len() <= MAX_DIFF_CHARS, "{} chars", out.len());
+        assert!(out.contains(&small), "a small file is kept whole");
+        assert!(out.contains("diff --git a/other.txt b/other.txt"));
+        assert_eq!(out.matches("[... diff for this file truncated due to length ...]").count(), 2);
+        assert!(!out.contains("total diff truncated"));
+    }
+
+    #[test]
+    fn small_diffs_are_unchanged_and_sections_split_on_headers_only() {
+        let diff = file_diff("a.txt", 2) + &file_diff("b.txt", 2);
+        assert_eq!(process_git_diff_output(&diff, true), diff);
+        let text = "+ mentions diff --git inline\n";
+        let sections = split_file_sections(&diff);
+        assert_eq!(sections.len(), 2);
+        assert_eq!(split_file_sections(text), vec![text]);
+        let multibyte = "diff --git a/r.txt b/r.txt\n".to_string() + &"+ж\n".repeat(9000);
+        let out = process_git_diff_output(&multibyte, true);
+        assert!(out.len() <= MAX_DIFF_CHARS && out.contains("truncated"));
+    }
+}
+
 #[cfg(all(test, unix))]
 mod agent_cli_tests {
     use super::wait_with_deadline;
@@ -1041,9 +1127,9 @@ mod agent_cli_tests {
 }
 
 // From: 039_function_generate_openrouter_commit_message.rs
-pub async fn generate_openrouter_commit_message(config: &OpenRouterConfig, diff: &str, cli: &Cli) -> Result<(String, UsageInfo), String> {
+pub async fn generate_openrouter_commit_message(config: &OpenRouterConfig, ask: &Ask<'_>, cli: &Cli) -> Result<(String, UsageInfo), String> {
     let client = crate::http::client(60)?;
-    let (prompt, opts) = prepare_prompt(diff, cli);
+    let (prompt, opts) = ask.prepare(cli);
 
     if cli.verbose {
         println!("\n=== Context for LLM ===");
@@ -1079,7 +1165,7 @@ pub async fn generate_openrouter_commit_message(config: &OpenRouterConfig, diff:
 
     let choice = response_data.choices.first().ok_or("No choices in response")?;
     let raw_message = reply_text(&choice.message, cli)?;
-    let message = finish(&raw_message, &opts, cli.verbose)?;
+    let message = finish_reply(&raw_message, &opts, cli.verbose)?;
 
     let usage = UsageInfo {
         input_tokens: response_data.usage.prompt_tokens,
@@ -1093,10 +1179,10 @@ pub async fn generate_openrouter_commit_message(config: &OpenRouterConfig, diff:
 }
 
 // From: 040_function_generate_ollama_commit_message.rs
-pub async fn generate_ollama_commit_message(config: &OllamaConfig, diff: &str, cli: &Cli) -> Result<(String, UsageInfo), String> {
+pub async fn generate_ollama_commit_message(config: &OllamaConfig, ask: &Ask<'_>, cli: &Cli) -> Result<(String, UsageInfo), String> {
     // Local models can be slow to load, so Ollama gets a longer default timeout.
     let client = crate::http::client(120)?;
-    let (prompt, opts) = prepare_prompt(diff, cli);
+    let (prompt, opts) = ask.prepare(cli);
     let num_predict = token_budget(&config.model, config.max_tokens);
 
     if cli.verbose {
@@ -1147,7 +1233,7 @@ pub async fn generate_ollama_commit_message(config: &OllamaConfig, diff: &str, c
     let raw_message = json["response"]
         .as_str()
         .ok_or_else(|| "No text found in API response".to_string())?;
-    let commit_message = finish(raw_message, &opts, cli.verbose)?;
+    let commit_message = finish_reply(raw_message, &opts, cli.verbose)?;
 
     // Ollama reports token counts; estimate from the text when it does not.
     let input_tokens = json["prompt_eval_count"].as_i64().map(|n| n as i32).unwrap_or((prompt.len() / 4) as i32);
@@ -1164,9 +1250,9 @@ pub async fn generate_ollama_commit_message(config: &OllamaConfig, diff: &str, c
 }
 
 // From: 041_function_generate_openai_compatible_commit_message.rs
-pub async fn generate_openai_compatible_commit_message(config: &OpenAICompatibleConfig, diff: &str, cli: &Cli) -> Result<(String, UsageInfo), String> {
+pub async fn generate_openai_compatible_commit_message(config: &OpenAICompatibleConfig, ask: &Ask<'_>, cli: &Cli) -> Result<(String, UsageInfo), String> {
     let client = crate::http::client(60)?;
-    let (prompt, opts) = prepare_prompt(diff, cli);
+    let (prompt, opts) = ask.prepare(cli);
 
     if cli.verbose {
         println!("\n=== Context for LLM ===");
@@ -1200,7 +1286,7 @@ pub async fn generate_openai_compatible_commit_message(config: &OpenAICompatible
 
     let choice = response_data.choices.first().ok_or("No choices in response")?;
     let raw_message = reply_text(&choice.message, cli)?;
-    let message = finish(&raw_message, &opts, cli.verbose)?;
+    let message = finish_reply(&raw_message, &opts, cli.verbose)?;
 
     let usage = UsageInfo {
         input_tokens: response_data.usage.prompt_tokens,
@@ -1214,8 +1300,8 @@ pub async fn generate_openai_compatible_commit_message(config: &OpenAICompatible
 
 // From: 042_function_generate_simple_free_commit_message.rs
 pub async fn generate_simple_free_commit_message(
-    config: &mut SimpleFreeOpenRouterConfig, 
-    diff: &str, 
+    config: &mut SimpleFreeOpenRouterConfig,
+    ask: &Ask<'_>,
     cli: &Cli
 ) -> Result<(String, UsageInfo), String> {
     let client = crate::http::client(15)?;
@@ -1261,7 +1347,7 @@ pub async fn generate_simple_free_commit_message(
     let model = find_best_available_model(&available_models, config)
         .ok_or_else(|| "Failed to find a suitable model, please try again later".to_string())?;
     
-    let (prompt, opts) = prepare_prompt(diff, cli);
+    let (prompt, opts) = ask.prepare(cli);
 
     // Show context in verbose mode
     if cli.verbose {
@@ -1404,7 +1490,7 @@ pub async fn generate_simple_free_commit_message(
         .clone();
 
     // Clean and validate the message; a bad reply counts against the model.
-    let message = match reply_text(&raw_message, cli).and_then(|text| finish(&text, &opts, cli.verbose)) {
+    let message = match reply_text(&raw_message, cli).and_then(|text| finish_reply(&text, &opts, cli.verbose)) {
         Ok(message) => message,
         Err(e) => {
             let stats = config.model_stats.entry(model.clone()).or_default();
@@ -1440,8 +1526,8 @@ pub async fn generate_simple_free_commit_message(
 }
 
 // From: 043_function_generate_claude_code_commit_message.rs
-pub async fn generate_claude_code_commit_message(_config: &ClaudeCodeConfig, diff: &str, cli: &Cli) -> Result<(String, UsageInfo), String> {
-    let (prompt, opts) = prepare_prompt(diff, cli);
+pub async fn generate_claude_code_commit_message(_config: &ClaudeCodeConfig, ask: &Ask<'_>, cli: &Cli) -> Result<(String, UsageInfo), String> {
+    let (prompt, opts) = ask.prepare(cli);
     let model = cli.model.as_deref().map(str::trim).filter(|m| !m.is_empty());
 
     let mut args = vec!["-p"];
@@ -1466,7 +1552,7 @@ pub async fn generate_claude_code_commit_message(_config: &ClaudeCodeConfig, dif
         &prompt,
         "Install Claude Code and make sure 'claude' is in your PATH: https://docs.anthropic.com/en/docs/claude-code",
     )?;
-    let commit_message = finish(&stdout, &opts, cli.verbose)?;
+    let commit_message = finish_reply(&stdout, &opts, cli.verbose)?;
 
     // Claude Code does not report tokens, so estimate them from the text.
     let usage = UsageInfo {
@@ -1480,8 +1566,8 @@ pub async fn generate_claude_code_commit_message(_config: &ClaudeCodeConfig, dif
 }
 
 // From: 044_function_generate_opencode_commit_message.rs
-pub async fn generate_opencode_commit_message(_config: &OpenCodeConfig, diff: &str, cli: &Cli) -> Result<(String, UsageInfo), String> {
-    let (prompt, opts) = prepare_prompt(diff, cli);
+pub async fn generate_opencode_commit_message(_config: &OpenCodeConfig, ask: &Ask<'_>, cli: &Cli) -> Result<(String, UsageInfo), String> {
+    let (prompt, opts) = ask.prepare(cli);
     let model = cli.model.as_deref().map(str::trim).filter(|m| !m.is_empty());
 
     let mut args = vec!["run"];
@@ -1506,7 +1592,7 @@ pub async fn generate_opencode_commit_message(_config: &OpenCodeConfig, diff: &s
         &prompt,
         "Install OpenCode and make sure 'opencode' is in your PATH: https://opencode.ai",
     )?;
-    let commit_message = finish(&stdout, &opts, cli.verbose)?;
+    let commit_message = finish_reply(&stdout, &opts, cli.verbose)?;
 
     // OpenCode does not report tokens, so estimate them from the text.
     let usage = UsageInfo {

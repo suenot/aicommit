@@ -1,6 +1,7 @@
 use std::fs;
+use std::io::IsTerminal;
 use std::path::Path;
-use tracing::{info, warn, error};
+use tracing::{debug, info, warn, error};
 use tracing_subscriber::{
     fmt::{self, format::FmtSpan},
     layer::SubscriberExt,
@@ -137,8 +138,11 @@ pub fn init_logging(config: &LoggingConfig) -> Result<Option<tracing_appender::n
 
     // Console layer
     if config.console_enabled {
+        // stderr, not stdout: stdout carries only the result (the message of
+        // --dry-run and --last), which scripts and the prepare-commit-msg hook read.
         let console_layer = fmt::layer()
-            .with_ansi(config.ansi_colors)
+            .with_writer(std::io::stderr)
+            .with_ansi(config.ansi_colors && std::io::stderr().is_terminal())
             .with_target(config.show_target)
             .with_thread_ids(config.show_thread_ids)
             .with_span_events(if config.level == "trace" {
@@ -191,10 +195,10 @@ pub fn init_logging(config: &LoggingConfig) -> Result<Option<tracing_appender::n
         .with(layers)
         .init();
 
-    info!("Logging system initialized");
-    info!("Log level: {}", config.level);
+    debug!("Logging system initialized");
+    debug!("Log level: {}", config.level);
     if config.file_enabled {
-        info!("Log directory: {}", config.log_dir);
+        debug!("Log directory: {}", config.log_dir);
     }
 
     Ok(guard)

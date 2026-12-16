@@ -103,9 +103,25 @@ pub struct Cli {
     #[arg(long = "version-cargo")]
     pub version_cargo: bool,
 
-    /// Synchronize version with package.json
+    /// Synchronize version with package.json (and package-lock.json)
     #[arg(long = "version-npm")]
     pub version_npm: bool,
+
+    /// Synchronize version with pyproject.toml, setup.cfg or setup.py
+    #[arg(long = "version-python")]
+    pub version_python: bool,
+
+    /// Synchronize version with gradle.properties or build.gradle(.kts)
+    #[arg(long = "version-gradle")]
+    pub version_gradle: bool,
+
+    /// Synchronize version with pom.xml
+    #[arg(long = "version-maven")]
+    pub version_maven: bool,
+
+    /// Synchronize version and appVersion with Chart.yaml
+    #[arg(long = "version-helm")]
+    pub version_helm: bool,
 
     /// Update version on GitHub
     #[arg(long = "version-github")]
@@ -115,7 +131,7 @@ pub struct Cli {
     #[arg(long = "dry-run")]
     pub dry_run: bool,
 
-    /// Pull changes before commit
+    /// Pull from origin after the commit, before any push
     #[arg(long = "pull")]
     pub pull: bool,
 
@@ -259,20 +275,34 @@ pub struct Cli {
     #[arg(
         short = 'c',
         long = "clipboard",
-        conflicts_with_all = ["version_iterate", "version_cargo", "version_npm", "version_github", "push", "push_all", "pull", "watch", "github_action"]
+        conflicts_with_all = ["version_iterate", "version_cargo", "version_npm", "version_python", "version_gradle", "version_maven", "version_helm", "version_github", "push", "push_all", "pull", "watch", "github_action"]
     )]
     pub clipboard: bool,
 
     /// Write a new message for the last commit (git commit --amend)
     #[arg(
         long = "amend",
-        conflicts_with_all = ["version_iterate", "version_cargo", "version_npm", "version_github", "push", "push_all", "pull", "watch", "github_action"]
+        conflicts_with_all = ["version_iterate", "version_cargo", "version_npm", "version_python", "version_gradle", "version_maven", "version_helm", "version_github", "push", "push_all", "pull", "watch", "github_action"]
     )]
     pub amend: bool,
 
     /// Print the last message aicommit generated in this repository
     #[arg(long = "last", conflicts_with_all = ["generate", "dry_run", "amend", "add", "watch", "github_action"])]
     pub last: bool,
+
+    /// Commit each changed file separately, each with its own message
+    #[arg(
+        long = "by-file",
+        conflicts_with_all = ["generate", "dry_run", "clipboard", "amend", "last", "watch", "github_action", "msg", "input_diff", "stdin", "version_file", "version_iterate", "version_cargo", "version_npm", "version_python", "version_gradle", "version_maven", "version_helm", "version_github"]
+    )]
+    pub by_file: bool,
+
+    /// Commit each feature separately: the model groups the changed files
+    #[arg(
+        long = "by-feature",
+        conflicts_with_all = ["by_file", "generate", "dry_run", "clipboard", "amend", "last", "watch", "github_action", "msg", "input_diff", "stdin", "version_file", "version_iterate", "version_cargo", "version_npm", "version_python", "version_gradle", "version_maven", "version_helm", "version_github"]
+    )]
+    pub by_feature: bool,
 
     /// Analyze commits from GitHub event and suggest improved messages
     #[arg(long = "analyze-commits")]
@@ -281,6 +311,10 @@ pub struct Cli {
     /// Manage Git hooks (install/uninstall prepare-commit-msg hook)
     #[arg(long = "hook")]
     pub hook: Option<String>,
+
+    /// Set up aicommit for this repository: provider, .gitignore, hook and message options
+    #[arg(long = "init")]
+    pub init: bool,
 }
 
 // From: 006_struct_OpenRouterConfig.rs
@@ -306,6 +340,9 @@ pub struct ModelStats {
     #[serde(with = "chrono::serde::ts_seconds_option")]
     pub jail_until: Option<chrono::DateTime<chrono::Utc>>,
     pub jail_count: usize,
+    /// Failures since the last success or the last jail term.
+    #[serde(default)]
+    pub consecutive_failures: usize,
     pub blacklisted: bool,
     #[serde(with = "chrono::serde::ts_seconds_option")]
     pub blacklisted_since: Option<chrono::DateTime<chrono::Utc>>,
@@ -481,6 +518,7 @@ impl Default for ModelStats {
             last_failure: None,
             jail_until: None,
             jail_count: 0,
+            consecutive_failures: 0,
             blacklisted: false,
             blacklisted_since: None,
         }
@@ -930,6 +968,43 @@ nbproject/
             .map_err(|e| format!("Failed to write config file: {}", e))?;
 
         Ok(config)
+    }
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::*;
+
+    #[test]
+    fn config_file_parses_and_round_trips() {
+        let json = r#"{
+            "providers": [
+                {"OpenAICompatible": {"id": "a", "provider": "openai", "api_key": "k", "api_url": "http://127.0.0.1:1/v1", "model": "m", "max_tokens": 50, "temperature": 0.3}},
+                {"Ollama": {"id": "b", "provider": "ollama", "model": "llama3", "url": "http://localhost:11434", "max_tokens": 50, "temperature": 0.3}}
+            ],
+            "active_provider": "a",
+            "message": {"locale": "ru", "gitmoji": true, "max_length": 60},
+            "network": {"timeout_secs": 30}
+        }"#;
+        let config: Config = serde_json::from_str(json).unwrap();
+        assert_eq!(config.providers.len(), 2);
+        assert_eq!(config.retry_attempts, default_retry_attempts());
+        assert_eq!(config.message.locale.as_deref(), Some("ru"));
+        assert!(config.message.gitmoji && !config.message.why);
+        assert_eq!(config.message.max_length, Some(60));
+        assert_eq!(config.network.timeout_secs, Some(30));
+
+        let again: Config = serde_json::from_str(&serde_json::to_string(&config).unwrap()).unwrap();
+        assert_eq!(again.message, config.message);
+        assert_eq!(again.active_provider, "a");
+    }
+
+    #[test]
+    fn config_without_optional_sections_parses() {
+        let config: Config = serde_json::from_str(r#"{"providers": [], "active_provider": ""}"#).unwrap();
+        assert!(config.message.is_default() && config.network.is_default());
+        let saved = serde_json::to_string(&config).unwrap();
+        assert!(!saved.contains("message") && !saved.contains("network"));
     }
 }
 

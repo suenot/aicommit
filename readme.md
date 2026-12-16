@@ -25,18 +25,19 @@ A CLI tool that generates concise and descriptive git commit messages using LLMs
 - ✅ Push to all remotes at once with `--push-all` (github, gitlab, etc.)
 - ✅ Interactive mode with `--generate`: pick one of several messages, edit it in `$EDITOR` or regenerate it with extra context ([details](#interactive-mode))
 - ✅ Preview a message with `--dry-run`
+- ✅ One commit per file with `--by-file`, or per feature with `--by-feature` ([details](#one-commit-per-file-or-per-feature))
 - ✅ Watch mode with `--watch`
 - ✅ Verbose mode with `--verbose`
 - ✅ Version control helpers:
   - Automatic version bumping (`--version-iterate`)
-  - Cargo.toml version sync (`--version-cargo`)
-  - package.json version sync (`--version-npm`)
+  - Version sync for Cargo, npm, Python, Gradle, Maven and Helm (`--version-cargo`, `--version-npm`, `--version-python`, `--version-gradle`, `--version-maven`, `--version-helm`)
   - GitHub version update (`--version-github`)
 - ✅ Message options: gitmoji, "why" mode, custom prompt, 20+ languages, per-file body, one-line mode, length limit and templates with the issue id from the branch ([details](#commit-message-options))
+- ✅ Follows the project's commitlint rules: types, scopes, lengths and case ([details](#commitlint-rules))
 - ✅ Reasoning models (OpenAI o-series, GPT-5, DeepSeek R1, QwQ)
 - ✅ Proxy and timeout settings, environment variables and a per-project `.env`
 - ✅ Smart retry mechanism for API failures
-- ✅ Easy configuration management
+- ✅ Easy configuration management, and `aicommit --init` to set up a repository in one step
 - ✅ VS Code extension available
 
 ## Simple Free Mode
@@ -142,10 +143,11 @@ Each [GitHub release](https://github.com/suenot/aicommit/releases) also has preb
 
 ## Quick Start
 
-1. **Set up a provider:**
+1. **Set up aicommit for your repository:**
 ```bash
-aicommit --add-provider
+aicommit --init
 ```
+It asks only about what is missing: a provider (if none is set up), a `.gitignore`, the `prepare-commit-msg` hook, and message options for this repository (language, gitmoji, subject length, saved as `AICOMMIT_*` keys in `.env`). Running it again is safe. To add only a provider, use `aicommit --add-provider`.
 
 2. **Generate a commit message:**
 ```bash
@@ -203,17 +205,23 @@ aicommit supports automatic version management with the following features:
 aicommit --version-file version --version-iterate
 ```
 
-2. Synchronize version with Cargo.toml:
+2. Copy the version into your project's manifests:
 ```bash
-aicommit --version-file version --version-iterate --version-cargo
+aicommit --version-file version --version-iterate --version-python
 ```
 
-3. Synchronize version with package.json:
-```bash
-aicommit --version-file version --version-iterate --version-npm
-```
+| Flag | Files it updates |
+|------|------------------|
+| `--version-cargo` | `Cargo.toml` (`[package]` or `[workspace.package]`) and, through `cargo update --workspace`, `Cargo.lock` |
+| `--version-npm` | `package.json`, plus `package-lock.json` or `npm-shrinkwrap.json` when present |
+| `--version-python` | every file with a literal version: `pyproject.toml` (`[project]` or `[tool.poetry]`), `setup.cfg` (`[metadata]`), `setup.py` |
+| `--version-gradle` | `version=` in `gradle.properties`, else the first `version` in `build.gradle.kts` or `build.gradle` |
+| `--version-maven` | the project's own `<version>` in `pom.xml`, or the property it names, as `<revision>` for `${revision}` |
+| `--version-helm` | `version` and `appVersion` in `Chart.yaml`, or in each `charts/*/Chart.yaml` when the root has no chart |
 
-4. Update version on GitHub (creates a new tag):
+Only the version is replaced: formatting, key order and comments stay as they were. aicommit stages just the files it changed, so other edits in the working tree stay out of the commit unless you add `--add`.
+
+3. Update version on GitHub (creates a new tag):
 ```bash
 aicommit --version-file version --version-iterate --version-github
 ```
@@ -269,6 +277,18 @@ aicommit --last             # print the last generated message, e.g. after a hoo
 
 `--amend` never pushes; if the commit is already on a remote, aicommit reminds you that pushing needs `--force-with-lease`. Details: [Interactive and Dry-run Modes](https://suenot.github.io/aicommit/wiki/command-reference/interactive_dry-run-mode/).
 
+### One commit per file or per feature
+
+```bash
+aicommit --by-file          # each staged file gets its own commit and message
+aicommit --add --by-file    # stage everything first
+aicommit --by-feature       # the model groups the files by change, one commit per group
+```
+
+With `--by-feature`, aicommit first sends the model the list of files with the start of each diff and asks which files belong to the same change, then writes a message for each group. A file the model leaves out goes into one more commit at the end.
+
+A rename is one commit with both paths. Only staged content is committed: unstaged edits stay in the working tree. Files matched by `.aicommitignore` get a plain message such as "Update path" instead of one from the model; with `--by-feature` they are not shown to the model and go together into the last commit. With `--pull` and `--push`, aicommit pulls and pushes once, after the last commit. If a message cannot be generated, the commits made so far stay and the remaining files stay staged.
+
 ## Commit Message Options
 
 These options change how the message is written. They work with every provider.
@@ -281,7 +301,7 @@ These options change how the message is written. They work with every provider.
 | `--locale <lang>` | `AICOMMIT_LOCALE` | `locale` | Language of the description: `ru`, `zh`, `es`, `de`, `fr`, `ja` and others. The type (`feat`, `fix`), paths and identifiers stay as they are. |
 | `--per-file` | `AICOMMIT_PER_FILE` | `per_file` | Add a body with one line per changed file or group of files. |
 | `--one-line` | `AICOMMIT_ONE_LINE` | `one_line` | Force a single line. Any body is dropped. |
-| `--max-length <n>` | `AICOMMIT_MAX_LENGTH` | `max_length` | Maximum subject length. A longer subject is cut at a word boundary. Without it, the prompt asks for 72 characters, but nothing is cut. |
+| `--max-length <n>` | `AICOMMIT_MAX_LENGTH` | `max_length` | Maximum subject length. A longer subject is cut at a word boundary. Without it, the prompt asks for 72 characters, but nothing is cut, unless commitlint sets `header-max-length` ([commitlint rules](#commitlint-rules)). |
 | `--template "<tpl>"` | `AICOMMIT_TEMPLATE` | `template` | Wrap the message: `$msg` is the message, `$branch` the branch name, `$issue_id` the issue id taken from the branch name. |
 
 ```bash
@@ -298,6 +318,22 @@ aicommit --template '$msg (#$issue_id)'
 The issue id is a Jira-style key (`ABC-42`) or, failing that, the first number in the branch name. When the template needs `$issue_id` and the branch has none, the template is skipped. A template without `$msg` is put before the message as it is.
 
 With OpenRouter, Simple Free, Ollama and OpenAI-compatible APIs, reasoning models (OpenAI o-series and GPT-5, DeepSeek R1, QwQ and other "thinking" models) are sent no temperature and at least 4096 output tokens, since they spend tokens on reasoning first. Claude Code and OpenCode run their own agent, which sets these parameters itself. `<think>` blocks are removed from every reply; `--verbose` shows the reasoning.
+
+### commitlint rules
+
+If the repository has a [commitlint](https://commitlint.js.org) config, aicommit puts its rules into the prompt, so the message passes the project's `commit-msg` check. It reads the first config that commitlint itself would use: the `commitlint` key of package.json, `.commitlintrc` (JSON or YAML), `.commitlintrc.json`, `.yaml`, `.yml`, `.js`, `.cjs`, `.mjs`, `.ts`, `.cts` or `commitlint.config.js`, `.cjs`, `.mjs`, `.ts`, `.cts`, in the repository root.
+
+| Rule | Effect |
+|---|---|
+| `type-enum` | The model picks the type from this list instead of the default one. |
+| `scope-enum`, `scope-empty` | The model uses one of these scopes, a required scope, or no scope. |
+| `header-max-length` | The prompt asks for this length, and a longer subject is cut at a word boundary, as with `--max-length` (the smaller of the two wins). |
+| `subject-max-length` | The prompt limits the description after `type: `. |
+| `subject-case`, `header-case` | The prompt names the required or forbidden case. |
+| `subject-full-stop` | The prompt says which character must not end the subject. |
+| `body-max-line-length` | With `--per-file`, the prompt limits the body lines. |
+
+`extends: ['@commitlint/config-conventional']` adds that preset's defaults (its types, 100-character header and body lines, no sentence case or upper case). Rules with level 0 are off. aicommit reads the config as text and does not run JavaScript, so a rule whose value is a variable or a function is skipped. Prompt rules make a passing message likely; only the length is enforced.
 
 ### Provider, model and key for one run
 
@@ -579,7 +615,7 @@ aicommit --add
 # Stage all changes, commit, and push (automatically sets up upstream if needed)
 aicommit --add --push
 
-# Stage all changes, pull before commit, and push after (automatically sets up upstream if needed)
+# Stage all changes, commit, pull, then push (automatically sets up upstream if needed)
 aicommit --add --pull --push
 
 # Stage all changes, commit, and push to ALL configured remotes (github, gitlab, etc.)

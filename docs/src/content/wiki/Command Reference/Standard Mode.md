@@ -41,7 +41,7 @@ This automated approach eliminates the need for developers to manually craft com
 ## Diff Extraction and Processing
 The diff extraction process begins with validation that the current directory is a valid Git repository. The tool executes `git rev-parse --is-inside-work-tree` to confirm repository status before proceeding. For standard operation, aicommit retrieves only staged changes using `git diff --cached`, ensuring that uncommitted modifications don't interfere with the commit message generation.
 
-When the `--add` flag is present, the tool first stages all changes with `git add .` before extracting the diff. This automatic staging feature simplifies the commit workflow, allowing users to generate AI-powered messages for all pending changes in a single command. The extracted diff undergoes smart processing to handle large files and prevent excessive token usage.
+When the `--add` flag is present, the tool first stages all changes with `git add -A` (new, changed and deleted files in the whole repository) before extracting the diff. This automatic staging feature simplifies the commit workflow, allowing users to generate AI-powered messages for all pending changes in a single command. The extracted diff undergoes smart processing to handle large files and prevent excessive token usage.
 
 The `process_git_diff_output` function implements intelligent truncation logic, limiting individual file diffs to MAX_FILE_DIFF_CHARS (3000 characters) while preserving context around changes. The overall diff size is capped at MAX_DIFF_CHARS (15000 characters) to prevent overwhelming LLM providers with excessively large inputs. This processing ensures that critical changes remain visible to the model while avoiding API limitations and excessive costs.
 
@@ -125,7 +125,7 @@ Additional common patterns include automatic pushing after commit:
 aicommit --add --push
 ```
 
-Or pulling before committing to ensure synchronization with the remote repository:
+Or pulling after the commit and before the push, so the push is not rejected when the remote has new commits:
 
 ```bash
 aicommit --add --pull --push
@@ -152,7 +152,7 @@ This displays the extracted diff, prompt content, API interaction details, token
 - [main.rs](file://src/main.rs#L1431-L1630)
 
 ## Automatic Staging and Committing
-The `--add` flag enables automatic staging of all changes before commit message generation. This feature streamlines the development workflow by eliminating the need for separate `git add .` commands. When `--add` is specified, aicommit first checks for unstaged changes by running `git status --porcelain`. If modified, newly created, or untracked files are detected, it executes `git add .` to stage all changes.
+The `--add` flag enables automatic staging of all changes before commit message generation. This feature streamlines the development workflow by eliminating the need for separate `git add .` commands. When `--add` is specified, aicommit runs `git add -A`: new, changed and deleted files in the whole repository are staged, also when aicommit runs in a subdirectory. With nothing to stage it does nothing.
 
 After successful staging, the tool proceeds with diff extraction using `git diff --cached`, ensuring that only the newly staged changes are considered for message generation. This approach prevents potential conflicts with previously staged changes that might not be part of the current commit intent.
 

@@ -176,6 +176,12 @@ pub fn uninstall_hook() -> Result<(), String> {
     Ok(())
 }
 
+/// True when the aicommit hook is the repository's prepare-commit-msg hook.
+pub fn installed() -> Result<bool, String> {
+    let hook_path = find_git_dir()?.join("hooks").join("prepare-commit-msg");
+    Ok(fs::read_to_string(hook_path).is_ok_and(|c| c.contains("aicommit prepare-commit-msg hook")))
+}
+
 /// Display hook status
 pub fn hook_status() -> Result<(), String> {
     let git_dir = find_git_dir()?;

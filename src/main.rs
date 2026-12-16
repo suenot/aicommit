@@ -23,6 +23,9 @@ mod settings;
 mod interactive;
 mod clipboard;
 mod last_message;
+mod split;
+mod commitlint;
+mod init;
 
 // Use declarations from our modules
 use types::*;
@@ -163,8 +166,8 @@ async fn main() -> Result<(), String> {
 
     info!("Starting aicommit version {}", get_version());
 
-    // Check .gitignore at startup (--last only reads, so it changes nothing)
-    if !cli.no_gitignore_check && !cli.last {
+    // Check .gitignore at startup; --last only reads, and --init asks before it creates one.
+    if !cli.no_gitignore_check && !cli.last && !cli.init {
         Config::check_gitignore()?;
     }
 
@@ -177,6 +180,7 @@ async fn main() -> Result<(), String> {
             println!("\nUsage:");
             println!("  aicommit [OPTIONS]");
             println!("\nOptions:");
+            println!("  --init               Set up aicommit for this repository: provider, .gitignore, hook, message options");
             println!("  --add-provider       Add a new provider (interactive mode)");
             println!("  --add                Automatically stage all changes before commit");
             println!("  --add-openrouter     Add OpenRouter provider non-interactively");
@@ -198,7 +202,11 @@ async fn main() -> Result<(), String> {
             println!("  --version-file=<FILE> Path to version file");
             println!("  --version-iterate     Automatically increment version in version file");
             println!("  --version-cargo       Synchronize version with Cargo.toml");
-            println!("  --version-npm         Synchronize version with package.json");
+            println!("  --version-npm         Synchronize version with package.json and package-lock.json");
+            println!("  --version-python      Synchronize version with pyproject.toml, setup.cfg or setup.py");
+            println!("  --version-gradle      Synchronize version with gradle.properties or build.gradle(.kts)");
+            println!("  --version-maven       Synchronize version with pom.xml");
+            println!("  --version-helm        Synchronize version and appVersion with Chart.yaml");
             println!("  --version-github      Update version on GitHub");
             println!("  -g, --generate[=N]    Generate N messages (1-5, default 1), then commit, edit in");
             println!("                        $EDITOR, regenerate or add context and regenerate");
@@ -206,7 +214,9 @@ async fn main() -> Result<(), String> {
             println!("  -c, --clipboard       Copy the message to the clipboard instead of committing");
             println!("  --amend               Write a new message for the last commit (git commit --amend)");
             println!("  --last                Print the last generated message (with --clipboard: copy it)");
-            println!("  --pull                Pull changes before commit");
+            println!("  --by-file             Commit each changed file separately, each with its own message");
+            println!("  --by-feature          Group the changed files by feature and commit each group separately");
+            println!("  --pull                Pull from origin after the commit, before any push");
             println!("  --push                Automatically push changes after commit");
             println!("  --push-all            Push changes to all configured remotes");
             println!("  --help                Display this help message");
@@ -264,6 +274,8 @@ async fn main() -> Result<(), String> {
             println!("  aicommit -g 3");
             println!("  aicommit --amend -g");
             println!("  aicommit --clipboard");
+            println!("  aicommit --add --by-file");
+            println!("  aicommit --add --by-feature");
             println!("  aicommit --gitmoji --why");
             println!("  aicommit --locale=ru --one-line");
             println!("  aicommit --provider=ollama --model=qwen3");
@@ -345,6 +357,7 @@ async fn main() -> Result<(), String> {
             // GitHub Action mode - non-interactive
             run_github_action_mode(&cli).await
         }
+        _ if cli.init => init::run().await,
         _ if cli.hook.is_some() => {
             // Hook management
             let hook_cmd = cli.hook.as_ref().unwrap();
@@ -570,18 +583,18 @@ async fn run_github_action_mode(cli: &Cli) -> Result<(), String> {
 
     // Generate the commit message
     let result = match &provider_config {
-        ProviderConfig::OpenRouter(c) => generate_openrouter_commit_message(c, &diff, cli).await,
-        ProviderConfig::Ollama(c) => generate_ollama_commit_message(c, &diff, cli).await,
-        ProviderConfig::OpenAICompatible(c) => generate_openai_compatible_commit_message(c, &diff, cli).await,
+        ProviderConfig::OpenRouter(c) => generate_openrouter_commit_message(c, &git::Ask::Message(&diff), cli).await,
+        ProviderConfig::Ollama(c) => generate_ollama_commit_message(c, &git::Ask::Message(&diff), cli).await,
+        ProviderConfig::OpenAICompatible(c) => generate_openai_compatible_commit_message(c, &git::Ask::Message(&diff), cli).await,
         ProviderConfig::SimpleFreeOpenRouter(_) => {
             if let Some(ref mut c) = simple_free_config {
-                generate_simple_free_commit_message(c, &diff, cli).await
+                generate_simple_free_commit_message(c, &git::Ask::Message(&diff), cli).await
             } else {
                 Err("Simple free config not available".to_string())
             }
         },
-        ProviderConfig::ClaudeCode(c) => generate_claude_code_commit_message(c, &diff, cli).await,
-        ProviderConfig::OpenCode(c) => generate_opencode_commit_message(c, &diff, cli).await,
+        ProviderConfig::ClaudeCode(c) => generate_claude_code_commit_message(c, &git::Ask::Message(&diff), cli).await,
+        ProviderConfig::OpenCode(c) => generate_opencode_commit_message(c, &git::Ask::Message(&diff), cli).await,
     };
 
     match result {
