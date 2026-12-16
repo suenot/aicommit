@@ -11,13 +11,15 @@ All notable changes to aicommit are documented here. The format follows [Keep a 
 - Prebuilt Linux ARM64 binary, also used by the npm package and the Homebrew formula.
 - The Homebrew formula installs on Linux too: `brew install suenot/tap/aicommit`.
 - `.deb` and `.rpm` packages for x86_64 and ARM64, and a `SHA256SUMS` file, attached to each release.
-- CI: every push and pull request builds the code and runs the tests on Linux, macOS and Windows.
+- CI: every push to `master` and every pull request builds the code and runs the tests on Linux, macOS and Windows.
 - MIT `LICENSE` file.
 
 ### Changed
 
 - The release workflow is rewritten: one build matrix, maintained actions, release notes taken from this changelog, and a check that the tag matches the version in `Cargo.toml`, `package.json` and `version`. Pull requests that touch packaging run it as a dry run.
 - npm releases use trusted publishing with provenance.
+- crates.io and npm publish only after the GitHub release is created, so all channels ship the same version.
+- HTTPS uses rustls with the system certificate store instead of OpenSSL. Linux binaries and packages no longer need a specific `libssl` version.
 - The docs site reads its changelog page and version badge from `CHANGELOG.md` and `Cargo.toml`, so they no longer drift.
 - The example workflow that writes commit messages in CI moved to `examples/github-workflow.yml`. It ran on every push to this repo and failed for lack of an API key.
 - The crates.io package contains only the sources.
@@ -27,6 +29,8 @@ All notable changes to aicommit are documented here. The format follows [Keep a 
 - Windows builds, missing from releases since 0.1.140. Their failure also blocked npm publishing, so npm stayed at 0.1.138.
 - Docs deploy: GitHub Pages builds from the Astro workflow instead of the legacy Jekyll builder, which failed on every push.
 - The docs changelog page showed invented dates and only three releases.
+- Docs footer links (logo, Wiki) pointed to broken paths such as `/aicommitwiki/`.
+- `--version-github` created and pushed the tag before the version bump was committed, so the tag pointed at the previous commit. The tag now marks the commit that holds the new version. An existing tag is reported, not silently kept.
 
 ### Security
 

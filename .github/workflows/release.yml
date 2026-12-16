@@ -107,7 +107,7 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Install nfpm
-        run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
+        run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
       - name: Build packages
         env:
           VERSION: ${{ needs.version.outputs.version }}
@@ -177,7 +177,9 @@ jobs:
           body_path: notes.md
 
   crates:
-    needs: [version, build]
+    # On a tag, publish only after the GitHub release exists, so every channel ships the same version.
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.version.outputs.publish != 'true' || needs.release.result == 'success') }}
+    needs: [version, build, release]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -193,7 +195,8 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 
   npm:
-    needs: [version, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.version.outputs.publish != 'true' || needs.release.result == 'success') }}
+    needs: [version, build, release]
     runs-on: ubuntu-latest
     permissions:
       contents: read
