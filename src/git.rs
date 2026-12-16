@@ -9,6 +9,8 @@ use crate::utils::{get_safe_slice_length, parse_duration, save_simple_free_confi
 use crate::version::{update_version_file, update_cargo_version, update_npm_version, update_github_version};
 use crate::models::{get_available_free_models, fallback_to_preferred_models, find_best_available_model, record_model_failure, record_model_success};
 use crate::ignore::filter_diff_by_ignore_patterns;
+use crate::prompt::{build_prompt, chat_request_body, finish, token_budget, PromptOptions};
+use crate::providers::select_provider;
 
 /// Get the HTTPS URL of a git remote. Converts SSH URLs to HTTPS format.
 /// Returns None if the remote URL cannot be determined.
@@ -508,14 +510,7 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
 
     // Generate commit message based on the active provider
     let (message, usage_info) = {
-        let active_provider = config.providers.iter().find(|p| match p {
-            ProviderConfig::OpenRouter(c) => c.id == config.active_provider,
-            ProviderConfig::Ollama(c) => c.id == config.active_provider,
-            ProviderConfig::OpenAICompatible(c) => c.id == config.active_provider,
-            ProviderConfig::SimpleFreeOpenRouter(c) => c.id == config.active_provider,
-            ProviderConfig::ClaudeCode(c) => c.id == config.active_provider,
-            ProviderConfig::OpenCode(c) => c.id == config.active_provider,
-        }).ok_or("No active provider found")?;
+        let active_provider = select_provider(config, cli)?;
 
         let mut attempt_count = 0;
         loop {
@@ -524,7 +519,7 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
                 tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
             }
 
-            let result = match active_provider {
+            let result = match &active_provider {
                 ProviderConfig::OpenRouter(c) => generate_openrouter_commit_message(c, &diff, cli).await,
                 ProviderConfig::Ollama(c) => generate_ollama_commit_message(c, &diff, cli).await,
                 ProviderConfig::OpenAICompatible(c) => generate_openai_compatible_commit_message(c, &diff, cli).await,
@@ -733,58 +728,81 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
     Ok(())
 }
 
+// Shared by all generators: the prompt for this run and the reply handling.
+fn prepare_prompt(diff: &str, cli: &Cli) -> (String, PromptOptions) {
+    let opts = PromptOptions::from_cli(cli);
+    let processed_diff = process_git_diff_output(diff, cli.no_aicommitignore);
+    let prompt = build_prompt(&processed_diff, &opts);
+    (prompt, opts)
+}
+
+/// Text of a chat completions reply. Prints the reasoning in verbose mode and
+/// explains an empty answer from a model that spent its budget on reasoning.
+fn reply_text(message: &OpenRouterMessage, cli: &Cli) -> Result<String, String> {
+    if cli.verbose {
+        if let Some(reasoning) = message.reasoning_text() {
+            println!("\n=== Model reasoning ===\n{}", reasoning.trim());
+        }
+    }
+    if message.content.trim().is_empty() && message.reasoning_text().is_some() {
+        return Err("The model returned reasoning but no message; raise max_tokens for this model".to_string());
+    }
+    Ok(message.content.clone())
+}
+
+/// Error text for a failed HTTP response, with the start of its body.
+async fn api_error(response: reqwest::Response) -> String {
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+    let body = body.trim();
+    if body.is_empty() {
+        format!("API request failed: {}", status)
+    } else {
+        let short: String = body.chars().take(300).collect();
+        format!("API request failed: {} - {}", status, short)
+    }
+}
+
+/// Runs an agent CLI (claude, opencode) with the prompt as its last argument.
+fn run_agent_cli(program: &str, args: &[&str], prompt: &str, install_hint: &str) -> Result<String, String> {
+    let output = Command::new(program)
+        .args(args)
+        .arg(prompt)
+        .output()
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                format!("'{}' not found. {}", program, install_hint)
+            } else {
+                format!("Failed to execute {}: {}", program, e)
+            }
+        })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("{} failed with exit code {}: {}", program, output.status.code().unwrap_or(-1), stderr.trim()));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
 // From: 039_function_generate_openrouter_commit_message.rs
 pub async fn generate_openrouter_commit_message(config: &OpenRouterConfig, diff: &str, cli: &Cli) -> Result<(String, UsageInfo), String> {
-    let client = reqwest::Client::new();
+    let client = crate::http::client(60)?;
+    let (prompt, opts) = prepare_prompt(diff, cli);
 
-    // Use the smart diff processing function instead of simple truncation
-    let processed_diff = process_git_diff_output(diff, cli.no_aicommitignore);
-
-    let prompt = format!(
-        "Generate ONLY the git commit message string based on the provided diff. Follow the Conventional Commits specification (type: description). Do NOT include any introductory phrases, explanations, or markdown formatting like ```.
-Examples:
-- feat: Add user authentication feature
-- fix: Correct calculation error in payment module
-- docs: Update README with installation instructions
-- style: Format code according to style guide
-- refactor: Simplify database query logic
-- test: Add unit tests for user service
-- chore: Update dependencies
-
-Git Diff:
-```diff
-{}
-```
-Commit Message ONLY:",
-        processed_diff
-    );
-
-    // Show context in verbose mode
     if cli.verbose {
         println!("\n=== Context for LLM ===");
         println!("Provider: OpenRouter");
         println!("Model: {}", config.model);
-        println!("Max tokens: {}", config.max_tokens);
+        println!("Max tokens: {}", token_budget(&config.model, config.max_tokens));
         println!("Temperature: {}", config.temperature);
         println!("\n=== Prompt ===\n{}", prompt);
         println!("\n=== Sending request to API ===");
     }
 
-    let request_body = json!({
-        "model": &config.model,
-        "messages": [
-            {
-                "role": "user",
-                "content": prompt
-            }
-        ],
-        "max_tokens": config.max_tokens,
-        "temperature": config.temperature,
-    });
+    let request_body = chat_request_body(&config.model, &prompt, config.max_tokens, config.temperature, false);
 
     let response = client
         .post("https://openrouter.ai/api/v1/chat/completions")
-        .header("Authorization", format!("Bearer {}", &config.api_key))
+        .header("Authorization", format!("Bearer {}", config.api_key))
         .header("HTTP-Referer", "https://suenot.github.io/aicommit/")
         .header("X-Title", "aicommit")
         .header("X-Description", "A CLI tool that generates concise and descriptive git commit messages")
@@ -794,38 +812,22 @@ Commit Message ONLY:",
         .map_err(|e| format!("Failed to send request: {}", e))?;
 
     if !response.status().is_success() {
-        return Err(format!("API request failed: {}", response.status()));
+        return Err(api_error(response).await);
     }
 
     let response_data: OpenRouterResponse = response
         .json()
         .await
         .map_err(|e| format!("Failed to parse response: {}", e))?;
-    
-    let raw_message = response_data.choices
-        .get(0)
-        .ok_or("No choices in response")?
-        .message
-        .content
-        .clone();
 
-    // Clean and validate the message (consistent with other implementations)
-    let message = raw_message
-        .trim()
-        .trim_start_matches(['\\', '/', '-', ' '])
-        .trim_end_matches(['\\', '/', '-', ' ', '.'])
-        .trim()
-        .to_string();
+    let choice = response_data.choices.first().ok_or("No choices in response")?;
+    let raw_message = reply_text(&choice.message, cli)?;
+    let message = finish(&raw_message, &opts, cli.verbose)?;
 
-    if message.is_empty() || message.len() < 3 {
-        return Err("Generated commit message is too short or empty".to_string());
-    }
-
-    // Используем информацию о токенах из ответа API
     let usage = UsageInfo {
         input_tokens: response_data.usage.prompt_tokens,
         output_tokens: response_data.usage.completion_tokens,
-        // Примерная стоимость: $0.14/100K токенов для mistral-tiny
+        // Rough estimate: $0.14 per 100K tokens (mistral-tiny)
         total_cost: (response_data.usage.total_tokens as f32) * 0.0000014,
         model_used: Some(config.model.clone()),
     };
@@ -835,63 +837,41 @@ Commit Message ONLY:",
 
 // From: 040_function_generate_ollama_commit_message.rs
 pub async fn generate_ollama_commit_message(config: &OllamaConfig, diff: &str, cli: &Cli) -> Result<(String, UsageInfo), String> {
-    let client = reqwest::Client::new();
+    // Local models can be slow to load, so Ollama gets a longer default timeout.
+    let client = crate::http::client(120)?;
+    let (prompt, opts) = prepare_prompt(diff, cli);
+    let num_predict = token_budget(&config.model, config.max_tokens);
 
-    // Use the smart diff processing function instead of simple truncation
-    let processed_diff = process_git_diff_output(diff, cli.no_aicommitignore);
-
-    let prompt = format!(
-        "Generate ONLY the raw git commit message string (one line, max 72 chars) based on the diff. Follow Conventional Commits (type: description). Do NOT include any introductory text, explanations, or ```.
-Examples:
-- feat: add user login
-- fix: correct payment calculation
-- docs: update readme
-- style: format code
-- refactor: simplify query
-- test: add user tests
-- chore: update deps
-
-Git Diff:
-```diff
-{}
-```
-Commit Message ONLY:",
-        processed_diff
-    );
-
-    // Show context in verbose mode
     if cli.verbose {
         println!("\n=== Context for LLM ===");
         println!("Provider: Ollama");
         println!("Model: {}", config.model);
         println!("URL: {}", config.url);
-        println!("Max tokens: {}", config.max_tokens);
+        println!("Max tokens: {}", num_predict);
         println!("Temperature: {}", config.temperature);
         println!("\n=== Prompt ===\n{}", prompt);
         println!("\n=== Sending request to API ===");
     }
 
-    let request_body = serde_json::json!({
+    let request_body = json!({
         "model": config.model,
         "prompt": prompt,
         "stream": false,
         "options": {
             "temperature": config.temperature,
-            "num_predict": config.max_tokens
+            "num_predict": num_predict
         }
     });
 
     let response = client
-        .post(format!("{}/api/generate", config.url))
+        .post(format!("{}/api/generate", config.url.trim_end_matches('/')))
         .json(&request_body)
         .send()
         .await
         .map_err(|e| format!("HTTP request failed: {}", e))?;
 
-    let status = response.status();
-    if !status.is_success() {
-        let error_text = response.text().await.unwrap_or_else(|_| "Unknown error".to_string());
-        return Err(format!("API returned an error ({}): {}", status, error_text));
+    if !response.status().is_success() {
+        return Err(api_error(response).await);
     }
 
     let json: serde_json::Value = response
@@ -899,31 +879,25 @@ Commit Message ONLY:",
         .await
         .map_err(|e| format!("Failed to parse response JSON: {}", e))?;
 
-    let commit_message = json["response"]
-        .as_str()
-        .map(|s| s.trim()
-            .trim_start_matches(['\\', '/', '-', ' '])
-            .trim_end_matches(['\\', '/', '-', ' ', '.'])
-            .trim()
-            .to_string())
-        .ok_or_else(|| "No text found in API response".to_string())?;
-
-    if commit_message.is_empty() || commit_message.len() < 3 {
-        return Err("Generated commit message is too short or empty".to_string());
+    if cli.verbose {
+        if let Some(thinking) = json["thinking"].as_str().filter(|t| !t.trim().is_empty()) {
+            println!("\n=== Model reasoning ===\n{}", thinking.trim());
+        }
     }
 
-    // For Ollama, we estimate tokens based on characters (rough approximation)
-    let input_tokens = (diff.len() / 4) as i32;
-    let output_tokens = (commit_message.len() / 4) as i32;
-    
-    let input_cost = input_tokens as f32 * 0.0 / 1000.0;
-    let output_cost = output_tokens as f32 * 0.0 / 1000.0;
-    let total_cost = input_cost + output_cost;
+    let raw_message = json["response"]
+        .as_str()
+        .ok_or_else(|| "No text found in API response".to_string())?;
+    let commit_message = finish(raw_message, &opts, cli.verbose)?;
+
+    // Ollama reports token counts; estimate from the text when it does not.
+    let input_tokens = json["prompt_eval_count"].as_i64().map(|n| n as i32).unwrap_or((prompt.len() / 4) as i32);
+    let output_tokens = json["eval_count"].as_i64().map(|n| n as i32).unwrap_or((commit_message.len() / 4) as i32);
 
     let usage = UsageInfo {
         input_tokens,
         output_tokens,
-        total_cost,
+        total_cost: 0.0,
         model_used: Some(config.model.clone()),
     };
 
@@ -932,96 +906,47 @@ Commit Message ONLY:",
 
 // From: 041_function_generate_openai_compatible_commit_message.rs
 pub async fn generate_openai_compatible_commit_message(config: &OpenAICompatibleConfig, diff: &str, cli: &Cli) -> Result<(String, UsageInfo), String> {
-    let client = reqwest::Client::new();
+    let client = crate::http::client(60)?;
+    let (prompt, opts) = prepare_prompt(diff, cli);
 
-    // Use the smart diff processing function instead of simple truncation
-    let processed_diff = process_git_diff_output(diff, cli.no_aicommitignore);
-
-    let prompt = format!(
-        "Generate ONLY the git commit message string based on the provided diff. Follow the Conventional Commits specification (type: description). Do NOT include any introductory phrases, explanations, or markdown formatting like ```.
-Examples:
-- feat: Add user authentication feature
-- fix: Correct calculation error in payment module
-- docs: Update README with installation instructions
-- style: Format code according to style guide
-- refactor: Simplify database query logic
-- test: Add unit tests for user service
-- chore: Update dependencies
-
-Git Diff:
-```diff
-{}
-```
-Commit Message ONLY:",
-        processed_diff
-    );
-
-    // Show context in verbose mode
     if cli.verbose {
         println!("\n=== Context for LLM ===");
         println!("Provider: OpenAI Compatible");
         println!("Model: {}", config.model);
         println!("API URL: {}", config.api_url);
-        println!("Max tokens: {}", config.max_tokens);
+        println!("Max tokens: {}", token_budget(&config.model, config.max_tokens));
         println!("Temperature: {}", config.temperature);
         println!("\n=== Prompt ===\n{}", prompt);
         println!("\n=== Sending request to API ===");
     }
 
-    let request_body = json!({
-        "model": &config.model,
-        "messages": [
-            {
-                "role": "user",
-                "content": prompt
-            }
-        ],
-        "max_tokens": config.max_tokens,
-        "temperature": config.temperature,
-    });
+    let request_body = chat_request_body(&config.model, &prompt, config.max_tokens, config.temperature, true);
 
     let response = client
         .post(&config.api_url)
-        .header("Authorization", format!("Bearer {}", &config.api_key))
+        .header("Authorization", format!("Bearer {}", config.api_key))
         .json(&request_body)
         .send()
         .await
         .map_err(|e| format!("Failed to send request: {}", e))?;
 
     if !response.status().is_success() {
-        let status = response.status();
-        let error_text = response.text().await.unwrap_or_else(|_| "Unknown error".to_string());
-        return Err(format!("API request failed: {} - {}", status, error_text));
+        return Err(api_error(response).await);
     }
 
     let response_data: OpenRouterResponse = response
         .json()
         .await
         .map_err(|e| format!("Failed to parse response: {}", e))?;
-    
-    let raw_message = response_data.choices
-        .get(0)
-        .ok_or("No choices in response")?
-        .message
-        .content
-        .clone();
 
-    // Clean and validate the message (consistent with other implementations)
-    let message = raw_message
-        .trim()
-        .trim_start_matches(['\\', '/', '-', ' '])
-        .trim_end_matches(['\\', '/', '-', ' ', '.'])
-        .trim()
-        .to_string();
-
-    if message.is_empty() || message.len() < 3 {
-        return Err("Generated commit message is too short or empty".to_string());
-    }
+    let choice = response_data.choices.first().ok_or("No choices in response")?;
+    let raw_message = reply_text(&choice.message, cli)?;
+    let message = finish(&raw_message, &opts, cli.verbose)?;
 
     let usage = UsageInfo {
         input_tokens: response_data.usage.prompt_tokens,
         output_tokens: response_data.usage.completion_tokens,
-        total_cost: 0.0, // Set to 0 for OpenAI compatible APIs as we don't know the actual cost
+        total_cost: 0.0, // The price of an OpenAI-compatible API is not known
         model_used: Some(config.model.clone()),
     };
 
@@ -1034,10 +959,8 @@ pub async fn generate_simple_free_commit_message(
     diff: &str, 
     cli: &Cli
 ) -> Result<(String, UsageInfo), String> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-        .unwrap_or_default();
+    let client = crate::http::client(15)?;
+    let request_timeout = crate::http::timeout_secs(15) + 15;
     
     // Get available free models
     if cli.verbose {
@@ -1078,27 +1001,7 @@ pub async fn generate_simple_free_commit_message(
     let model = find_best_available_model(&available_models, config)
         .ok_or_else(|| "Failed to find a suitable model, please try again later".to_string())?;
     
-    // Use the smart diff processing function
-    let processed_diff = process_git_diff_output(diff, cli.no_aicommitignore);
-
-    let prompt = format!(
-        "Generate ONLY the git commit message string based on the provided diff. Follow the Conventional Commits specification (type: description). Do NOT include any introductory phrases, explanations, or markdown formatting like ```.
-Examples:
-- feat: Add user authentication feature
-- fix: Correct calculation error in payment module
-- docs: Update README with installation instructions
-- style: Format code according to style guide
-- refactor: Simplify database query logic
-- test: Add unit tests for user service
-- chore: Update dependencies
-
-Git Diff:
-```diff
-{}
-```
-Commit Message ONLY:",
-        processed_diff
-    );
+    let (prompt, opts) = prepare_prompt(diff, cli);
 
     // Show context in verbose mode
     if cli.verbose {
@@ -1117,29 +1020,19 @@ Commit Message ONLY:",
             "NEW (no history)"
         };
         println!("Model status: {}", model_status);
-        println!("Max tokens: {}", config.max_tokens);
+        println!("Max tokens: {}", token_budget(&model, config.max_tokens));
         println!("Temperature: {}", config.temperature);
         println!("\n=== Prompt ===\n{}", prompt);
         println!("\n=== Sending request to API ===");
     }
 
-    let request_body = json!({
-        "model": model,
-        "messages": [
-            {
-                "role": "user",
-                "content": prompt
-            }
-        ],
-        "max_tokens": config.max_tokens,
-        "temperature": config.temperature,
-    });
+    let request_body = chat_request_body(&model, &prompt, config.max_tokens, config.temperature, false);
 
     // Function to make an API request
     let make_request = async {
         client
             .post("https://openrouter.ai/api/v1/chat/completions")
-            .header("Authorization", format!("Bearer {}", &config.api_key))
+            .header("Authorization", format!("Bearer {}", config.api_key))
             .header("HTTP-Referer", "https://suenot.github.io/aicommit/")
             .header("X-Title", "aicommit")
             .header("X-Description", "A CLI tool that generates concise and descriptive git commit messages")
@@ -1149,7 +1042,7 @@ Commit Message ONLY:",
     };
 
     // Make the request with a timeout
-    let response = match tokio::time::timeout(std::time::Duration::from_secs(30), make_request).await {
+    let response = match tokio::time::timeout(std::time::Duration::from_secs(request_timeout), make_request).await {
         Ok(result) => match result {
             Ok(response) => response,
             Err(e) => {
@@ -1178,7 +1071,7 @@ Commit Message ONLY:",
                 save_simple_free_config(config)?;
             }
             
-            return Err("Request timed out after 30 seconds".to_string());
+            return Err(format!("Request timed out after {} seconds", request_timeout));
         },
     };
 
@@ -1236,7 +1129,7 @@ Commit Message ONLY:",
     let response_data = response_data.unwrap();
     
     let raw_message = response_data.choices
-        .get(0)
+        .first()
         .ok_or_else(|| {
             // Record failure with the model
             let stats = config.model_stats.entry(model.clone()).or_default();
@@ -1248,27 +1141,18 @@ Commit Message ONLY:",
             "No choices in response"
         })?
         .message
-        .content
         .clone();
 
-    // Clean and validate the message (similar to Ollama implementation)
-    let message = raw_message
-        .trim()
-        .trim_start_matches(['\\', '/', '-', ' '])
-        .trim_end_matches(['\\', '/', '-', ' ', '.'])
-        .trim()
-        .to_string();
-
-    if message.is_empty() || message.len() < 3 {
-        // Record failure with the model
-        let stats = config.model_stats.entry(model.clone()).or_default();
-        record_model_failure(stats);
-
-        // Save the updated config
-        let _ = save_simple_free_config(config);
-
-        return Err("Generated commit message is too short or empty".to_string());
-    }
+    // Clean and validate the message; a bad reply counts against the model.
+    let message = match reply_text(&raw_message, cli).and_then(|text| finish(&text, &opts, cli.verbose)) {
+        Ok(message) => message,
+        Err(e) => {
+            let stats = config.model_stats.entry(model.clone()).or_default();
+            record_model_failure(stats);
+            let _ = save_simple_free_config(config);
+            return Err(e);
+        }
+    };
 
     // Calculate usage info
     let usage = UsageInfo {
@@ -1297,78 +1181,39 @@ Commit Message ONLY:",
 
 // From: 043_function_generate_claude_code_commit_message.rs
 pub async fn generate_claude_code_commit_message(_config: &ClaudeCodeConfig, diff: &str, cli: &Cli) -> Result<(String, UsageInfo), String> {
-    // Use the smart diff processing function
-    let processed_diff = process_git_diff_output(diff, cli.no_aicommitignore);
+    let (prompt, opts) = prepare_prompt(diff, cli);
+    let model = cli.model.as_deref().map(str::trim).filter(|m| !m.is_empty());
 
-    let prompt = format!(
-        "Generate ONLY the raw git commit message string (one line, max 72 chars) based on the diff. Follow Conventional Commits (type: description). Do NOT include any introductory text, explanations, or ```.
-Examples:
-- feat: add user login
-- fix: correct payment calculation
-- docs: update readme
-- style: format code
-- refactor: simplify query
-- test: add user tests
-- chore: update deps
+    let mut args = vec!["-p"];
+    if let Some(model) = model {
+        args.push("--model");
+        args.push(model);
+    }
 
-Git Diff:
-```diff
-{}
-```
-Commit Message ONLY:",
-        processed_diff
-    );
-
-    // Show context in verbose mode
     if cli.verbose {
         println!("\n=== Context for LLM ===");
         println!("Provider: Claude Code");
+        if let Some(model) = model {
+            println!("Model: {}", model);
+        }
         println!("\n=== Prompt ===\n{}", prompt);
-        println!("\n=== Executing: claude -p \"<prompt>\" ===");
+        println!("\n=== Executing: claude {} \"<prompt>\" ===", args.join(" "));
     }
 
-    // Execute claude CLI with the prompt
-    let output = Command::new("claude")
-        .arg("-p")
-        .arg(&prompt)
-        .output()
-        .map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                format!("Claude CLI not found. Please install Claude Code CLI and ensure 'claude' is in your system PATH. Installation instructions: https://docs.anthropic.com/claude/docs/claude-cli")
-            } else {
-                format!("Failed to execute Claude CLI: {}", e)
-            }
-        })?;
+    let stdout = run_agent_cli(
+        "claude",
+        &args,
+        &prompt,
+        "Install Claude Code and make sure 'claude' is in your PATH: https://docs.anthropic.com/en/docs/claude-code",
+    )?;
+    let commit_message = finish(&stdout, &opts, cli.verbose)?;
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("Claude CLI failed with exit code {}: {}", output.status.code().unwrap_or(-1), stderr));
-    }
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let commit_message = stdout
-        .lines()
-        .next()
-        .unwrap_or("")
-        .trim()
-        .trim_start_matches(['\\', '/', '-', ' '])
-        .trim_end_matches(['\\', '/', '-', ' ', '.'])
-        .trim()
-        .to_string();
-
-    if commit_message.is_empty() || commit_message.len() < 3 {
-        return Err("Generated commit message is too short or empty".to_string());
-    }
-
-    // For Claude Code, we estimate tokens based on characters (rough approximation)
-    let input_tokens = (diff.len() / 4) as i32;
-    let output_tokens = (commit_message.len() / 4) as i32;
-
+    // Claude Code does not report tokens, so estimate them from the text.
     let usage = UsageInfo {
-        input_tokens,
-        output_tokens,
-        total_cost: 0.0, // Claude Code may have its own billing
-        model_used: Some("claude-code".to_string()),
+        input_tokens: (prompt.len() / 4) as i32,
+        output_tokens: (commit_message.len() / 4) as i32,
+        total_cost: 0.0, // Billed by Claude Code itself
+        model_used: Some(model.unwrap_or("claude-code").to_string()),
     };
 
     Ok((commit_message, usage))
@@ -1376,80 +1221,40 @@ Commit Message ONLY:",
 
 // From: 044_function_generate_opencode_commit_message.rs
 pub async fn generate_opencode_commit_message(_config: &OpenCodeConfig, diff: &str, cli: &Cli) -> Result<(String, UsageInfo), String> {
-    // Use the smart diff processing function
-    let processed_diff = process_git_diff_output(diff, cli.no_aicommitignore);
+    let (prompt, opts) = prepare_prompt(diff, cli);
+    let model = cli.model.as_deref().map(str::trim).filter(|m| !m.is_empty());
 
-    let prompt = format!(
-        "Generate ONLY the raw git commit message string (one line, max 72 chars) based on the diff. Follow Conventional Commits (type: description). Do NOT include any introductory text, explanations, or ```.
-Examples:
-- feat: add user login
-- fix: correct payment calculation
-- docs: update readme
-- style: format code
-- refactor: simplify query
-- test: add user tests
-- chore: update deps
+    let mut args = vec!["run"];
+    if let Some(model) = model {
+        args.push("--model");
+        args.push(model);
+    }
 
-Git Diff:
-```diff
-{}
-```
-Commit Message ONLY:",
-        processed_diff
-    );
-
-    // Show context in verbose mode
     if cli.verbose {
         println!("\n=== Context for LLM ===");
         println!("Provider: OpenCode");
+        if let Some(model) = model {
+            println!("Model: {}", model);
+        }
         println!("\n=== Prompt ===\n{}", prompt);
-        println!("\n=== Executing: opencode run \"<prompt>\" ===");
+        println!("\n=== Executing: opencode {} \"<prompt>\" ===", args.join(" "));
     }
 
-    // Execute opencode CLI with the prompt
-    let output = Command::new("opencode")
-        .arg("run")
-        .arg(&prompt)
-        .output()
-        .map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                format!("OpenCode CLI not found. Please install OpenCode CLI and ensure 'opencode' is in your system PATH. Installation instructions: https://github.com/opencodeai/opencode")
-            } else {
-                format!("Failed to execute OpenCode CLI: {}", e)
-            }
-        })?;
+    let stdout = run_agent_cli(
+        "opencode",
+        &args,
+        &prompt,
+        "Install OpenCode and make sure 'opencode' is in your PATH: https://opencode.ai",
+    )?;
+    let commit_message = finish(&stdout, &opts, cli.verbose)?;
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("OpenCode CLI failed with exit code {}: {}", output.status.code().unwrap_or(-1), stderr));
-    }
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let commit_message = stdout
-        .lines()
-        .next()
-        .unwrap_or("")
-        .trim()
-        .trim_start_matches(['\\', '/', '-', ' '])
-        .trim_end_matches(['\\', '/', '-', ' ', '.'])
-        .trim()
-        .to_string();
-
-    if commit_message.is_empty() || commit_message.len() < 3 {
-        return Err("Generated commit message is too short or empty".to_string());
-    }
-
-    // For OpenCode, we estimate tokens based on characters (rough approximation)
-    let input_tokens = (diff.len() / 4) as i32;
-    let output_tokens = (commit_message.len() / 4) as i32;
-
+    // OpenCode does not report tokens, so estimate them from the text.
     let usage = UsageInfo {
-        input_tokens,
-        output_tokens,
-        total_cost: 0.0, // OpenCode may have its own billing
-        model_used: Some("opencode".to_string()),
+        input_tokens: (prompt.len() / 4) as i32,
+        output_tokens: (commit_message.len() / 4) as i32,
+        total_cost: 0.0, // Billed by OpenCode or its provider
+        model_used: Some(model.unwrap_or("opencode").to_string()),
     };
 
     Ok((commit_message, usage))
 }
-

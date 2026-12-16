@@ -16,6 +16,10 @@ mod models;
 mod utils;
 mod ignore;
 mod hooks;
+mod gitmoji;
+mod prompt;
+mod http;
+mod settings;
 
 // Use declarations from our modules
 use types::*;
@@ -128,7 +132,9 @@ const BLACKLIST_RETRY_DAYS: i64 = 7;
 // From: 029_function_main.rs
 #[tokio::main]
 async fn main() -> Result<(), String> {
-    let cli = Cli::parse();
+    let mut cli = Cli::parse();
+    // Fill options not given on the command line from env, the project .env and the config file
+    settings::resolve(&mut cli);
 
     // Initialize logging system
     let mut logging_config = LoggingConfig::new();
@@ -200,14 +206,34 @@ async fn main() -> Result<(), String> {
             println!("  --jail-status         Show status of all model jails and blacklists");
             println!("  --unjail=<MODEL>      Release specific model from jail/blacklist (model ID as parameter)");
             println!("  --unjail-all          Release all models from jail/blacklist");
+            println!("  --provider=<ID|TYPE>  Provider for this run: a configured id or a type");
+            println!("                        (openrouter, simple-free, ollama, openai-compatible, claude-code, opencode)");
+            println!("  --model=<MODEL>       Model for this run (simple-free picks its own free model)");
+            println!("  --api-key=<KEY>       API key for this run (openrouter, openai-compatible, simple-free)");
+            println!("\nMessage Options:");
+            println!("  --gitmoji             Start the message with a gitmoji (gitmoji.dev)");
+            println!("  --why                 Explain why the change was made, not only what changed");
+            println!("  --prompt=<TEXT>       Extra instructions for the model");
+            println!("  --locale=<LANG>       Language of the message (en, ru, zh, es, de, ...)");
+            println!("  --per-file            Add a body with one line per changed file");
+            println!("  --one-line            Force a single-line message");
+            println!("  --max-length=<N>      Maximum subject length (default: 72)");
+            println!("  --template=<TPL>      Message template with $msg, $issue_id, $branch");
+            println!("                        e.g. '#$issue_id: $msg' takes the issue id from the branch name");
+            println!("\nNetwork Options:");
+            println!("  --proxy=<URL>         Proxy for API requests (default: HTTP_PROXY/HTTPS_PROXY)");
+            println!("  --timeout=<SECONDS>   Request timeout (default: 60, Ollama 120, simple-free 15)");
+            println!("\nEnvironment and .env:");
+            println!("  AICOMMIT_PROVIDER, AICOMMIT_MODEL, AICOMMIT_API_KEY, AICOMMIT_LOCALE, AICOMMIT_PROMPT,");
+            println!("  AICOMMIT_TEMPLATE, AICOMMIT_MAX_LENGTH, AICOMMIT_GITMOJI, AICOMMIT_WHY, AICOMMIT_PER_FILE,");
+            println!("  AICOMMIT_ONE_LINE, AICOMMIT_PROXY, AICOMMIT_TIMEOUT. A .env file in the repository root is");
+            println!("  read too. Precedence: command line > environment > .env > ~/.aicommit.json");
             println!("\nGitHub Action Options:");
             println!("  --github-action       Run in GitHub Action mode (non-interactive)");
             println!("  --input-diff=<FILE>   Input diff from file (for --github-action mode)");
             println!("  --stdin               Read diff from stdin (for --github-action mode)");
             println!("  --output-format=<FMT> Output format: text, json, github (default: text)");
-            println!("  --api-key=<KEY>       API key for GitHub Action mode");
-            println!("  --provider=<TYPE>     Provider: openrouter, simple-free, ollama, openai-compatible");
-            println!("  --model=<MODEL>       Model name for GitHub Action mode");
+            println!("  --provider=<TYPE>     Provider type: openrouter, simple-free, ollama, openai-compatible");
             println!("  --analyze-commits     Analyze commits from GitHub event context");
             println!("\nGit Hook Options:");
             println!("  --hook=install        Install prepare-commit-msg hook for automatic AI messages");
@@ -222,6 +248,10 @@ async fn main() -> Result<(), String> {
             println!("  aicommit --set=<ID>");
             println!("  aicommit --version-file=version.txt --version-iterate");
             println!("  aicommit --watch");
+            println!("  aicommit --gitmoji --why");
+            println!("  aicommit --locale=ru --one-line");
+            println!("  aicommit --provider=ollama --model=qwen3");
+            println!("  aicommit --template='#$issue_id: $msg'");
             println!("  aicommit --github-action --stdin --api-key=$OPENROUTER_API_KEY");
             println!("  aicommit --github-action --analyze-commits --provider=simple-free");
             println!("  aicommit --hook=install");
@@ -473,14 +503,7 @@ async fn dry_run(cli: &Cli) -> Result<String, String> {
     
     // Generate commit message
     let (message, _) = {
-        let active_provider = config.providers.iter().find(|p| match p {
-            ProviderConfig::OpenRouter(c) => c.id == config.active_provider,
-            ProviderConfig::Ollama(c) => c.id == config.active_provider,
-            ProviderConfig::OpenAICompatible(c) => c.id == config.active_provider,
-            ProviderConfig::SimpleFreeOpenRouter(c) => c.id == config.active_provider,
-            ProviderConfig::ClaudeCode(c) => c.id == config.active_provider,
-            ProviderConfig::OpenCode(c) => c.id == config.active_provider,
-        }).ok_or_else(|| "No active provider found".to_string())?;
+        let active_provider = providers::select_provider(&config, cli)?;
 
         let mut attempt_count = 0;
         loop {
@@ -489,7 +512,7 @@ async fn dry_run(cli: &Cli) -> Result<String, String> {
                 tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
             }
 
-            let result = match active_provider {
+            let result = match &active_provider {
                 ProviderConfig::OpenRouter(c) => generate_openrouter_commit_message(c, &diff, cli).await,
                 ProviderConfig::Ollama(c) => generate_ollama_commit_message(c, &diff, cli).await,
                 ProviderConfig::OpenAICompatible(c) => generate_openai_compatible_commit_message(c, &diff, cli).await,

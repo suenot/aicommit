@@ -31,6 +31,9 @@ A CLI tool that generates concise and descriptive git commit messages using LLMs
   - Cargo.toml version sync (`--version-cargo`)
   - package.json version sync (`--version-npm`)
   - GitHub version update (`--version-github`)
+- ✅ Message options: gitmoji, "why" mode, custom prompt, 20+ languages, per-file body, one-line mode, length limit and templates with the issue id from the branch ([details](#commit-message-options))
+- ✅ Reasoning models (OpenAI o-series, GPT-5, DeepSeek R1, QwQ)
+- ✅ Proxy and timeout settings, environment variables and a per-project `.env`
 - ✅ Smart retry mechanism for API failures
 - ✅ Easy configuration management
 - ✅ VS Code extension available
@@ -246,6 +249,64 @@ Once installed, you can generate commit messages directly from the Source Contro
 
 See the [VS Code Extension README](./vscode-extension/README.md) for more details.
 
+## Commit Message Options
+
+These options change how the message is written. They work with every provider.
+
+| Option | Environment / `.env` | Config key (`message`) | Effect |
+|---|---|---|---|
+| `--gitmoji` | `AICOMMIT_GITMOJI` | `gitmoji` | Start the subject with a [gitmoji](https://gitmoji.dev): `✨ feat: add login`. A `:sparkles:` code from the model is turned into the emoji. |
+| `--why` | `AICOMMIT_WHY` | `why` | Ask the model to say why the change was made, not only what changed. |
+| `--prompt "<text>"` | `AICOMMIT_PROMPT` | `prompt` | Extra instructions for the model, e.g. `--prompt "name the affected module"`. |
+| `--locale <lang>` | `AICOMMIT_LOCALE` | `locale` | Language of the description: `ru`, `zh`, `es`, `de`, `fr`, `ja` and others. The type (`feat`, `fix`), paths and identifiers stay as they are. |
+| `--per-file` | `AICOMMIT_PER_FILE` | `per_file` | Add a body with one line per changed file or group of files. |
+| `--one-line` | `AICOMMIT_ONE_LINE` | `one_line` | Force a single line. Any body is dropped. |
+| `--max-length <n>` | `AICOMMIT_MAX_LENGTH` | `max_length` | Maximum subject length (default 72). A longer subject is cut at a word boundary. |
+| `--template "<tpl>"` | `AICOMMIT_TEMPLATE` | `template` | Wrap the message: `$msg` is the message, `$branch` the branch name, `$issue_id` the issue id taken from the branch name. |
+
+```bash
+aicommit --gitmoji --why
+aicommit --locale ru --one-line
+aicommit --prompt "mention the migration number"
+
+# On branch feature/ABC-42-login: "ABC-42: feat: add login form"
+aicommit --template '$issue_id: $msg'
+# On branch fix/123-empty-config: "fix: handle empty config (#123)"
+aicommit --template '$msg (#$issue_id)'
+```
+
+The issue id is a Jira-style key (`ABC-42`) or, failing that, the first number in the branch name. When the template needs `$issue_id` and the branch has none, the template is skipped. A template without `$msg` is put before the message as it is.
+
+Reasoning models (OpenAI o-series and GPT-5, DeepSeek R1, QwQ and other "thinking" models) are sent no temperature and at least 4096 output tokens, since they spend tokens on reasoning first. `<think>` blocks are removed from the reply; `--verbose` shows the reasoning.
+
+### Provider, model and key for one run
+
+`--provider` picks a configured provider by its id or by type: `openrouter`, `ollama`, `openai-compatible`, `simple-free`, `claude-code`, `opencode`. `--model` and `--api-key` replace the configured model and key for this run; the config file is not changed.
+
+```bash
+aicommit --provider ollama --model qwen3
+aicommit --model openai/gpt-4o-mini
+```
+
+Simple Free picks its own free model, so `--model` does not apply to it. Claude Code and OpenCode receive the model as their own `--model` argument. The environment variables are `AICOMMIT_PROVIDER`, `AICOMMIT_MODEL` and `AICOMMIT_API_KEY`.
+
+### Proxy and timeout
+
+`--proxy <url>` (`AICOMMIT_PROXY`, config `network.proxy`) sends API requests through a proxy, for example `http://proxy.corp:8080` or `socks5://127.0.0.1:1080`. Hosts in `NO_PROXY` are still reached directly. Without this option the standard `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` variables apply.
+
+`--timeout <seconds>` (`AICOMMIT_TIMEOUT`, config `network.timeout_secs`) sets the request timeout. Defaults: 60 seconds, 120 for Ollama, 15 per model for Simple Free.
+
+### Where settings come from
+
+Each setting is taken from the first place that has it:
+
+1. the command line;
+2. environment variables (`AICOMMIT_*`);
+3. a `.env` file in the repository root (only `AICOMMIT_*` keys are read);
+4. `~/.aicommit.json`.
+
+For on/off options, `false`, `0`, `no` or `off` in the environment turns off a setting that the config file turns on. Do not commit a `.env` that holds an API key: keep it in `.gitignore`.
+
 ## Configuration
 
 The configuration file is stored at `~/.aicommit.json`. You can edit it directly with:
@@ -262,7 +323,17 @@ The configuration file supports the following global settings:
 {
   "providers": [...],
   "active_provider": "provider-id",
-  "retry_attempts": 3  // Number of attempts to generate commit message if provider fails
+  "retry_attempts": 3,  // Number of attempts to generate commit message if provider fails
+  "message": {          // Optional, see Commit Message Options
+    "locale": "ru",
+    "gitmoji": true,
+    "max_length": 72,
+    "template": "$msg (#$issue_id)"
+  },
+  "network": {          // Optional, see Proxy and timeout
+    "proxy": "http://proxy.corp:8080",
+    "timeout_secs": 90
+  }
 }
 ```
 
@@ -458,7 +529,6 @@ LM Studio runs a local server that is OpenAI-compatible. Here's how to configure
 - ⏳ Integration with IDEs and editors
 - ⏳ EasyCode: VS Code integration for commit message generation directly from editor
 - ⏳ Command history and reuse of previous messages
-- ⏳ Message templates and customization options
 
 ## Usage Information
 

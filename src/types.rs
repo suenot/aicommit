@@ -10,6 +10,7 @@ use std::process::Command;
 use dialoguer::{Select, Input};
 use uuid::Uuid;
 use crate::providers::{setup_openrouter_provider, setup_openai_compatible_provider};
+use crate::settings::{MessageSettings, NetworkSettings};
 
 // From: 000_struct_Cli.rs
 #[derive(Parser, Debug)]
@@ -190,17 +191,57 @@ pub struct Cli {
     #[arg(long = "output-format", default_value = "text")]
     pub output_format: String,
 
-    /// API key for GitHub Action mode (overrides config)
+    /// API key for the active provider (overrides config and AICOMMIT_API_KEY)
     #[arg(long = "api-key")]
     pub api_key: Option<String>,
 
-    /// Provider type for GitHub Action mode (openrouter, simple-free, ollama, openai-compatible)
+    /// Provider for this run: a configured provider id or type (openrouter, simple-free, ollama, openai-compatible, claude-code, opencode)
     #[arg(long = "provider")]
     pub provider: Option<String>,
 
-    /// Model name for GitHub Action mode (overrides config)
+    /// Model for the active provider (overrides config and AICOMMIT_MODEL)
     #[arg(long = "model")]
     pub model: Option<String>,
+
+    /// Start the message with a gitmoji from gitmoji.dev
+    #[arg(long = "gitmoji")]
+    pub gitmoji: bool,
+
+    /// Describe why the change was made, not only what changed
+    #[arg(long = "why")]
+    pub why: bool,
+
+    /// Extra instructions for the model for this run
+    #[arg(long = "prompt")]
+    pub prompt: Option<String>,
+
+    /// Language of the commit message (en, ru, zh, es, ...)
+    #[arg(long = "locale")]
+    pub locale: Option<String>,
+
+    /// Add a body with one line per changed file or group of files
+    #[arg(long = "per-file")]
+    pub per_file: bool,
+
+    /// Force a single-line message
+    #[arg(long = "one-line")]
+    pub one_line: bool,
+
+    /// Maximum length of the subject line
+    #[arg(long = "max-length")]
+    pub max_length: Option<usize>,
+
+    /// Message template, e.g. '#$issue_id: $msg' ($msg, $issue_id, $branch)
+    #[arg(long = "template")]
+    pub template: Option<String>,
+
+    /// Proxy URL for API requests (overrides HTTP_PROXY/HTTPS_PROXY)
+    #[arg(long = "proxy")]
+    pub proxy: Option<String>,
+
+    /// Request timeout in seconds
+    #[arg(long = "timeout")]
+    pub timeout: Option<u64>,
 
     /// Analyze commits from GitHub event and suggest improved messages
     #[arg(long = "analyze-commits")]
@@ -212,7 +253,7 @@ pub struct Cli {
 }
 
 // From: 006_struct_OpenRouterConfig.rs
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OpenRouterConfig {
     pub id: String,
     pub provider: String,
@@ -258,7 +299,7 @@ pub struct SimpleFreeOpenRouterConfig {
 }
 
 // From: 010_struct_OllamaConfig.rs
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OllamaConfig {
     pub id: String,
     pub provider: String,
@@ -269,7 +310,7 @@ pub struct OllamaConfig {
 }
 
 // From: 011_struct_OpenAICompatibleConfig.rs
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OpenAICompatibleConfig {
     pub id: String,
     pub provider: String,
@@ -281,14 +322,14 @@ pub struct OpenAICompatibleConfig {
 }
 
 // From: 012_struct_ClaudeCodeConfig.rs
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClaudeCodeConfig {
     pub id: String,
     pub provider: String,
 }
 
 // From: 013_struct_OpenCodeConfig.rs
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OpenCodeConfig {
     pub id: String,
     pub provider: String,
@@ -301,6 +342,12 @@ pub struct Config {
     pub active_provider: String,
     #[serde(default = "default_retry_attempts")]
     pub retry_attempts: u32,
+    /// Message options: locale, gitmoji, why, prompt, per_file, one_line, max_length, template
+    #[serde(default, skip_serializing_if = "MessageSettings::is_default")]
+    pub message: MessageSettings,
+    /// Network options: proxy, timeout_secs
+    #[serde(default, skip_serializing_if = "NetworkSettings::is_default")]
+    pub network: NetworkSettings,
 }
 
 // From: 022_struct_UsageInfo.rs
@@ -326,9 +373,29 @@ pub struct OpenRouterChoice {
 }
 
 // From: 025_struct_OpenRouterMessage.rs
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct OpenRouterMessage {
+    #[serde(default, deserialize_with = "null_as_empty")]
     pub content: String,
+    /// Reasoning text some APIs return next to the answer (OpenRouter).
+    #[serde(default)]
+    pub reasoning: Option<String>,
+    /// Reasoning text of DeepSeek-style APIs.
+    #[serde(default)]
+    pub reasoning_content: Option<String>,
+}
+
+fn null_as_empty<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
+}
+
+impl OpenRouterMessage {
+    pub fn reasoning_text(&self) -> Option<&str> {
+        self.reasoning
+            .as_deref()
+            .or(self.reasoning_content.as_deref())
+            .filter(|r| !r.trim().is_empty())
+    }
 }
 
 // From: 026_struct_OpenRouterUsage.rs
@@ -340,7 +407,7 @@ pub struct OpenRouterUsage {
 }
 
 // From: 014_enum_ProviderConfig.rs
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ProviderConfig {
     OpenRouter(OpenRouterConfig),
     Ollama(OllamaConfig),
@@ -378,6 +445,8 @@ impl Config {
             providers: Vec::new(),
             active_provider: String::new(),
             retry_attempts: default_retry_attempts(),
+            message: MessageSettings::default(),
+            network: NetworkSettings::default(),
         }
     }
 
