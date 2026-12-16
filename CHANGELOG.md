@@ -7,6 +7,9 @@ All notable changes to aicommit are documented here. The format follows [Keep a 
 ### Added
 
 - Interactive mode: `--generate [N]` (`-g`) shows 1 to 5 messages, then lets you commit one, edit it in `$EDITOR`, regenerate (the model is told which messages to avoid), or add context and regenerate. It needs a terminal; `--dry-run` stays the way to print a message in scripts.
+- `--clipboard` (`-c`) copies the message instead of committing, with pbcopy, PowerShell, wl-copy, xclip or xsel; non-ASCII text survives on every platform. It also works with `--dry-run` and `--generate`.
+- `--amend` writes a new message for the last commit from what the amended commit will hold (the last commit plus staged changes) and runs `git commit --amend`. It warns when the commit is already on a remote and never pushes.
+- `--last` prints the last generated message of the repository (`--last -c` copies it). A failed commit, such as one a pre-commit hook rejects, says the message is saved.
 
 ### Changed
 
@@ -14,6 +17,7 @@ All notable changes to aicommit are documented here. The format follows [Keep a 
 - The Simple Free fallback notes (model list unavailable) go to stderr too, so `msg=$(aicommit --dry-run)` gets only the message.
 - Simple Free keeps its model statistics across retries and across the candidates of one run; before, each attempt started from the saved state and the last save won.
 - `--help` describes `--dry-run` as what it is: it prints a message and commits nothing.
+- aicommit passes the message to `git commit` as one argument instead of through `sh -c`, so commits no longer depend on a POSIX shell, which matters on Windows.
 
 ### Fixed
 

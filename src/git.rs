@@ -391,8 +391,13 @@ pub fn get_git_diff(cli: &Cli) -> Result<String, String> {
         }
     }
 
-    // Try to get diff of staged changes
-    let diff_cmd = if cli.dry_run {
+    if cli.amend {
+        return amend_diff();
+    }
+
+    // Try to get diff of staged changes. Without a commit to make (--dry-run,
+    // --clipboard), fall back to unstaged changes when nothing is staged.
+    let diff_cmd = if cli.dry_run || cli.clipboard {
         // For dry run, try to get changes in a more robust way
         // First try --cached, and if it fails, try without --cached
         match Command::new("sh")
@@ -432,19 +437,77 @@ pub fn get_git_diff(cli: &Cli) -> Result<String, String> {
     Ok(diff)
 }
 
-// From: 031_function_create_git_commit.rs
-pub fn create_git_commit(message: &str) -> Result<(), String> {
-    let output = Command::new("sh")
-        .arg("-c")
-        .arg(&format!("git commit -m '{}'", message.replace("'", "'\\''")))
+/// Runs `git commit -m`, with `--amend` when asked. Git gets the message as
+/// one argument, so no shell quoting is involved.
+pub fn create_git_commit(message: &str, amend: bool) -> Result<(), String> {
+    let mut cmd = Command::new("git");
+    cmd.arg("commit");
+    if amend {
+        cmd.arg("--amend");
+    }
+    let output = cmd
+        .arg("-m")
+        .arg(message)
         .output()
-        .map_err(|e| format!("Failed to execute command: {}", e))?;
+        .map_err(|e| format!("Failed to execute git commit: {}", e))?;
 
     if output.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&output.stderr).to_string())
+        return Ok(());
     }
+    // Hook failures go to stderr, "nothing to commit" goes to stdout.
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if stderr.is_empty() {
+        Err(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    } else {
+        Err(stderr)
+    }
+}
+
+fn git_succeeds(args: &[&str]) -> bool {
+    Command::new("git")
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+fn git_stdout(args: &[&str]) -> Result<String, String> {
+    let output = Command::new("git")
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("Failed to run git {}: {}", args.join(" "), e))?;
+    if !output.status.success() {
+        return Err(format!("git {} failed: {}", args.join(" "), String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+/// The diff an amended commit would hold: the index against HEAD's parent (the
+/// empty tree for a root commit), so changes staged now are included.
+fn amend_diff() -> Result<String, String> {
+    if !git_succeeds(&["rev-parse", "--verify", "-q", "HEAD"]) {
+        return Err("Nothing to amend: the repository has no commits yet".to_string());
+    }
+    let base = if git_succeeds(&["rev-parse", "--verify", "-q", "HEAD^"]) {
+        "HEAD^".to_string()
+    } else {
+        // The empty tree: its id depends on the repository's hash algorithm.
+        git_stdout(&["hash-object", "-t", "tree", "--stdin"])?.trim().to_string()
+    };
+    let diff = git_stdout(&["diff", "--cached", &base])?;
+    if diff.trim().is_empty() {
+        return Err("Nothing to describe: the last commit and the staged changes are empty".to_string());
+    }
+    Ok(diff)
+}
+
+/// Remote branches that already contain HEAD, e.g. "origin/main".
+fn remotes_containing_head() -> Vec<String> {
+    git_stdout(&["branch", "-r", "--contains", "HEAD"])
+        .map(|out| out.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect())
+        .unwrap_or_default()
 }
 
 // From: 034_function_run_commit.rs
@@ -515,7 +578,14 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
 
     let mut active_provider = select_provider(config, cli)?;
     let message = if cli.generate.is_some() {
-        match crate::interactive::choose_message(config, &mut active_provider, &diff, cli, "Commit").await? {
+        let action = if cli.clipboard {
+            "Copy to clipboard"
+        } else if cli.amend {
+            "Amend the last commit"
+        } else {
+            "Commit"
+        };
+        match crate::interactive::choose_message(config, &mut active_provider, &diff, cli, action).await? {
             Some(message) => message,
             None => {
                 if cli.version_iterate || cli.version_cargo || cli.version_npm {
@@ -545,13 +615,36 @@ pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
         message
     };
 
-    create_git_commit(&message)?;
+    crate::last_message::save(&message);
+
+    if cli.clipboard {
+        let tool = crate::clipboard::copy(&message)?;
+        println!("Copied to the clipboard with {}. Nothing committed.", tool);
+        return Ok(());
+    }
+
+    if cli.amend {
+        let remotes = remotes_containing_head();
+        if !remotes.is_empty() {
+            println!(
+                "Note: the last commit is already on {}. After amending, pushing it needs --force-with-lease.",
+                remotes.join(", ")
+            );
+        }
+    }
+
+    create_git_commit(&message, cli.amend)
+        .map_err(|e| format!("{}\nThe message is saved: run 'aicommit --last' to see it.", e))?;
 
     // Tag the commit that carries the new version and push the tag.
     if cli.version_github {
         update_github_version(&new_version)?;
     }
-    println!("Commit successfully created.");
+    if cli.amend {
+        println!("Last commit amended.");
+    } else {
+        println!("Commit successfully created.");
+    }
 
     // Pull changes if --pull flag is set
     if cli.pull {

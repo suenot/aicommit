@@ -259,6 +259,16 @@ aicommit -g 3    # three different messages to pick from (one request each)
 
 `--generate` (`-g`) takes 1 to 5 messages. **Regenerate** asks for messages that differ from the ones shown; **Add context and regenerate** asks what changed and why and adds it to the prompt. It needs a terminal; in scripts use `--dry-run`, which only prints a message. Details: [Interactive and Dry-run Modes](https://suenot.github.io/aicommit/wiki/command-reference/interactive_dry-run-mode/).
 
+### Clipboard, amend and the last message
+
+```bash
+aicommit -c                 # copy the message instead of committing
+aicommit --amend            # new message for the last commit, staged changes included
+aicommit --last             # print the last generated message, e.g. after a hook rejected the commit
+```
+
+`--amend` never pushes; if the commit is already on a remote, aicommit reminds you that pushing needs `--force-with-lease`. Details: [Interactive and Dry-run Modes](https://suenot.github.io/aicommit/wiki/command-reference/interactive_dry-run-mode/).
+
 ## Commit Message Options
 
 These options change how the message is written. They work with every provider.

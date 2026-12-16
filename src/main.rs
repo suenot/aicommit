@@ -21,6 +21,8 @@ mod prompt;
 mod http;
 mod settings;
 mod interactive;
+mod clipboard;
+mod last_message;
 
 // Use declarations from our modules
 use types::*;
@@ -201,6 +203,9 @@ async fn main() -> Result<(), String> {
             println!("  -g, --generate[=N]    Generate N messages (1-5, default 1), then commit, edit in");
             println!("                        $EDITOR, regenerate or add context and regenerate");
             println!("  --dry-run             Print a generated message without committing");
+            println!("  -c, --clipboard       Copy the message to the clipboard instead of committing");
+            println!("  --amend               Write a new message for the last commit (git commit --amend)");
+            println!("  --last                Print the last generated message (with --clipboard: copy it)");
             println!("  --pull                Pull changes before commit");
             println!("  --push                Automatically push changes after commit");
             println!("  --push-all            Push changes to all configured remotes");
@@ -257,6 +262,8 @@ async fn main() -> Result<(), String> {
             println!("  aicommit --version-file=version.txt --version-iterate");
             println!("  aicommit --watch");
             println!("  aicommit -g 3");
+            println!("  aicommit --amend -g");
+            println!("  aicommit --clipboard");
             println!("  aicommit --gitmoji --why");
             println!("  aicommit --locale=ru --one-line");
             println!("  aicommit --provider=ollama --model=qwen3");
@@ -451,10 +458,23 @@ async fn main() -> Result<(), String> {
             println!("Configuration updated.");
             Ok(())
         }
+        _ if cli.last => {
+            let message = last_message::load()?;
+            if cli.clipboard {
+                let tool = clipboard::copy(&message)?;
+                eprintln!("Copied to the clipboard with {}.", tool);
+            }
+            println!("{}", message);
+            Ok(())
+        }
         _ if cli.dry_run => {
             // Special handling for --dry-run to provide better error messages
             match dry_run(&cli).await {
                 Ok(message) => {
+                    if cli.clipboard {
+                        let tool = clipboard::copy(&message)?;
+                        eprintln!("Copied to the clipboard with {}.", tool);
+                    }
                     println!("{}", message);
                     Ok(())
                 }
@@ -520,6 +540,7 @@ async fn dry_run(cli: &Cli) -> Result<String, String> {
     }
 
     // In dry-run mode, only return the generated message
+    last_message::save(&message);
     Ok(message)
 }
 
