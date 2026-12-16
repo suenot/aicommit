@@ -9,7 +9,7 @@ use crate::utils::{get_safe_slice_length, parse_duration, save_simple_free_confi
 use crate::version::{update_version_file, update_cargo_version, update_npm_version, update_github_version};
 use crate::models::{get_available_free_models, fallback_to_preferred_models, find_best_available_model, record_model_failure, record_model_success};
 use crate::ignore::filter_diff_by_ignore_patterns;
-use crate::prompt::{build_prompt, chat_request_body, finish, is_reasoning_model, token_budget, PromptOptions};
+use crate::prompt::{build_prompt, chat_request_body, finish, is_reasoning_model, split_reasoning, token_budget, PromptOptions};
 use crate::providers::select_provider;
 
 /// Get the HTTPS URL of a git remote. Converts SSH URLs to HTTPS format.
@@ -559,8 +559,8 @@ fn remotes_containing_head() -> Vec<String> {
 
 // From: 034_function_run_commit.rs
 pub async fn run_commit(config: &Config, cli: &Cli) -> Result<(), String> {
-    if cli.by_file {
-        return crate::split::run_by_file(config, cli).await;
+    if cli.by_file || cli.by_feature {
+        return crate::split::run_split(config, cli).await;
     }
 
     // Before any version bump or staging, so a run that cannot ask leaves nothing behind.
@@ -874,6 +874,57 @@ pub async fn generate_with_retry(
     diff: &str,
     cli: &Cli,
 ) -> Result<(String, UsageInfo), String> {
+    ask_with_retry(config, provider, &Ask::Message(diff), cli).await
+}
+
+/// What a request asks the model for.
+pub enum Ask<'a> {
+    /// A commit message for this diff, shaped by the message options of the run.
+    Message(&'a str),
+    /// A plain answer to a ready prompt, such as the file groups of --by-feature.
+    Text(&'a str),
+}
+
+impl Ask<'_> {
+    /// The prompt to send, and the message options when the answer is a commit message.
+    fn prepare(&self, cli: &Cli) -> (String, Option<PromptOptions>) {
+        match self {
+            Ask::Message(diff) => {
+                let (prompt, opts) = prepare_prompt(diff, cli);
+                (prompt, Some(opts))
+            }
+            Ask::Text(prompt) => (prompt.to_string(), None),
+        }
+    }
+}
+
+/// Turns a raw reply into the answer: the finished commit message, or for
+/// `Ask::Text` the reply without its reasoning blocks.
+fn finish_reply(raw: &str, opts: &Option<PromptOptions>, verbose: bool) -> Result<String, String> {
+    if let Some(opts) = opts {
+        return finish(raw, opts, verbose);
+    }
+    let (text, reasoning) = split_reasoning(raw);
+    if verbose {
+        if let Some(reasoning) = reasoning {
+            println!("\n=== Model reasoning ===\n{}", reasoning);
+        }
+    }
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("The model returned an empty reply".to_string());
+    }
+    Ok(text.to_string())
+}
+
+/// `generate_with_retry` for any request: retries a failed call up to
+/// `retry_attempts` times, with notes on stderr.
+pub async fn ask_with_retry(
+    config: &Config,
+    provider: &mut ProviderConfig,
+    ask: &Ask<'_>,
+    cli: &Cli,
+) -> Result<(String, UsageInfo), String> {
     let mut attempt_count = 0;
     loop {
         if attempt_count > 0 {
@@ -882,12 +933,12 @@ pub async fn generate_with_retry(
         }
 
         let result = match provider {
-            ProviderConfig::OpenRouter(c) => generate_openrouter_commit_message(c, diff, cli).await,
-            ProviderConfig::Ollama(c) => generate_ollama_commit_message(c, diff, cli).await,
-            ProviderConfig::OpenAICompatible(c) => generate_openai_compatible_commit_message(c, diff, cli).await,
-            ProviderConfig::SimpleFreeOpenRouter(c) => generate_simple_free_commit_message(c, diff, cli).await,
-            ProviderConfig::ClaudeCode(c) => generate_claude_code_commit_message(c, diff, cli).await,
-            ProviderConfig::OpenCode(c) => generate_opencode_commit_message(c, diff, cli).await,
+            ProviderConfig::OpenRouter(c) => generate_openrouter_commit_message(c, ask, cli).await,
+            ProviderConfig::Ollama(c) => generate_ollama_commit_message(c, ask, cli).await,
+            ProviderConfig::OpenAICompatible(c) => generate_openai_compatible_commit_message(c, ask, cli).await,
+            ProviderConfig::SimpleFreeOpenRouter(c) => generate_simple_free_commit_message(c, ask, cli).await,
+            ProviderConfig::ClaudeCode(c) => generate_claude_code_commit_message(c, ask, cli).await,
+            ProviderConfig::OpenCode(c) => generate_opencode_commit_message(c, ask, cli).await,
         };
 
         match result {
@@ -1042,9 +1093,9 @@ mod agent_cli_tests {
 }
 
 // From: 039_function_generate_openrouter_commit_message.rs
-pub async fn generate_openrouter_commit_message(config: &OpenRouterConfig, diff: &str, cli: &Cli) -> Result<(String, UsageInfo), String> {
+pub async fn generate_openrouter_commit_message(config: &OpenRouterConfig, ask: &Ask<'_>, cli: &Cli) -> Result<(String, UsageInfo), String> {
     let client = crate::http::client(60)?;
-    let (prompt, opts) = prepare_prompt(diff, cli);
+    let (prompt, opts) = ask.prepare(cli);
 
     if cli.verbose {
         println!("\n=== Context for LLM ===");
@@ -1080,7 +1131,7 @@ pub async fn generate_openrouter_commit_message(config: &OpenRouterConfig, diff:
 
     let choice = response_data.choices.first().ok_or("No choices in response")?;
     let raw_message = reply_text(&choice.message, cli)?;
-    let message = finish(&raw_message, &opts, cli.verbose)?;
+    let message = finish_reply(&raw_message, &opts, cli.verbose)?;
 
     let usage = UsageInfo {
         input_tokens: response_data.usage.prompt_tokens,
@@ -1094,10 +1145,10 @@ pub async fn generate_openrouter_commit_message(config: &OpenRouterConfig, diff:
 }
 
 // From: 040_function_generate_ollama_commit_message.rs
-pub async fn generate_ollama_commit_message(config: &OllamaConfig, diff: &str, cli: &Cli) -> Result<(String, UsageInfo), String> {
+pub async fn generate_ollama_commit_message(config: &OllamaConfig, ask: &Ask<'_>, cli: &Cli) -> Result<(String, UsageInfo), String> {
     // Local models can be slow to load, so Ollama gets a longer default timeout.
     let client = crate::http::client(120)?;
-    let (prompt, opts) = prepare_prompt(diff, cli);
+    let (prompt, opts) = ask.prepare(cli);
     let num_predict = token_budget(&config.model, config.max_tokens);
 
     if cli.verbose {
@@ -1148,7 +1199,7 @@ pub async fn generate_ollama_commit_message(config: &OllamaConfig, diff: &str, c
     let raw_message = json["response"]
         .as_str()
         .ok_or_else(|| "No text found in API response".to_string())?;
-    let commit_message = finish(raw_message, &opts, cli.verbose)?;
+    let commit_message = finish_reply(raw_message, &opts, cli.verbose)?;
 
     // Ollama reports token counts; estimate from the text when it does not.
     let input_tokens = json["prompt_eval_count"].as_i64().map(|n| n as i32).unwrap_or((prompt.len() / 4) as i32);
@@ -1165,9 +1216,9 @@ pub async fn generate_ollama_commit_message(config: &OllamaConfig, diff: &str, c
 }
 
 // From: 041_function_generate_openai_compatible_commit_message.rs
-pub async fn generate_openai_compatible_commit_message(config: &OpenAICompatibleConfig, diff: &str, cli: &Cli) -> Result<(String, UsageInfo), String> {
+pub async fn generate_openai_compatible_commit_message(config: &OpenAICompatibleConfig, ask: &Ask<'_>, cli: &Cli) -> Result<(String, UsageInfo), String> {
     let client = crate::http::client(60)?;
-    let (prompt, opts) = prepare_prompt(diff, cli);
+    let (prompt, opts) = ask.prepare(cli);
 
     if cli.verbose {
         println!("\n=== Context for LLM ===");
@@ -1201,7 +1252,7 @@ pub async fn generate_openai_compatible_commit_message(config: &OpenAICompatible
 
     let choice = response_data.choices.first().ok_or("No choices in response")?;
     let raw_message = reply_text(&choice.message, cli)?;
-    let message = finish(&raw_message, &opts, cli.verbose)?;
+    let message = finish_reply(&raw_message, &opts, cli.verbose)?;
 
     let usage = UsageInfo {
         input_tokens: response_data.usage.prompt_tokens,
@@ -1215,8 +1266,8 @@ pub async fn generate_openai_compatible_commit_message(config: &OpenAICompatible
 
 // From: 042_function_generate_simple_free_commit_message.rs
 pub async fn generate_simple_free_commit_message(
-    config: &mut SimpleFreeOpenRouterConfig, 
-    diff: &str, 
+    config: &mut SimpleFreeOpenRouterConfig,
+    ask: &Ask<'_>,
     cli: &Cli
 ) -> Result<(String, UsageInfo), String> {
     let client = crate::http::client(15)?;
@@ -1262,7 +1313,7 @@ pub async fn generate_simple_free_commit_message(
     let model = find_best_available_model(&available_models, config)
         .ok_or_else(|| "Failed to find a suitable model, please try again later".to_string())?;
     
-    let (prompt, opts) = prepare_prompt(diff, cli);
+    let (prompt, opts) = ask.prepare(cli);
 
     // Show context in verbose mode
     if cli.verbose {
@@ -1405,7 +1456,7 @@ pub async fn generate_simple_free_commit_message(
         .clone();
 
     // Clean and validate the message; a bad reply counts against the model.
-    let message = match reply_text(&raw_message, cli).and_then(|text| finish(&text, &opts, cli.verbose)) {
+    let message = match reply_text(&raw_message, cli).and_then(|text| finish_reply(&text, &opts, cli.verbose)) {
         Ok(message) => message,
         Err(e) => {
             let stats = config.model_stats.entry(model.clone()).or_default();
@@ -1441,8 +1492,8 @@ pub async fn generate_simple_free_commit_message(
 }
 
 // From: 043_function_generate_claude_code_commit_message.rs
-pub async fn generate_claude_code_commit_message(_config: &ClaudeCodeConfig, diff: &str, cli: &Cli) -> Result<(String, UsageInfo), String> {
-    let (prompt, opts) = prepare_prompt(diff, cli);
+pub async fn generate_claude_code_commit_message(_config: &ClaudeCodeConfig, ask: &Ask<'_>, cli: &Cli) -> Result<(String, UsageInfo), String> {
+    let (prompt, opts) = ask.prepare(cli);
     let model = cli.model.as_deref().map(str::trim).filter(|m| !m.is_empty());
 
     let mut args = vec!["-p"];
@@ -1467,7 +1518,7 @@ pub async fn generate_claude_code_commit_message(_config: &ClaudeCodeConfig, dif
         &prompt,
         "Install Claude Code and make sure 'claude' is in your PATH: https://docs.anthropic.com/en/docs/claude-code",
     )?;
-    let commit_message = finish(&stdout, &opts, cli.verbose)?;
+    let commit_message = finish_reply(&stdout, &opts, cli.verbose)?;
 
     // Claude Code does not report tokens, so estimate them from the text.
     let usage = UsageInfo {
@@ -1481,8 +1532,8 @@ pub async fn generate_claude_code_commit_message(_config: &ClaudeCodeConfig, dif
 }
 
 // From: 044_function_generate_opencode_commit_message.rs
-pub async fn generate_opencode_commit_message(_config: &OpenCodeConfig, diff: &str, cli: &Cli) -> Result<(String, UsageInfo), String> {
-    let (prompt, opts) = prepare_prompt(diff, cli);
+pub async fn generate_opencode_commit_message(_config: &OpenCodeConfig, ask: &Ask<'_>, cli: &Cli) -> Result<(String, UsageInfo), String> {
+    let (prompt, opts) = ask.prepare(cli);
     let model = cli.model.as_deref().map(str::trim).filter(|m| !m.is_empty());
 
     let mut args = vec!["run"];
@@ -1507,7 +1558,7 @@ pub async fn generate_opencode_commit_message(_config: &OpenCodeConfig, diff: &s
         &prompt,
         "Install OpenCode and make sure 'opencode' is in your PATH: https://opencode.ai",
     )?;
-    let commit_message = finish(&stdout, &opts, cli.verbose)?;
+    let commit_message = finish_reply(&stdout, &opts, cli.verbose)?;
 
     // OpenCode does not report tokens, so estimate them from the text.
     let usage = UsageInfo {

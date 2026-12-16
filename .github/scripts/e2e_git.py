@@ -19,6 +19,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 MESSAGE = "feat: add files with unusual names"
+# The --by-feature grouping request: the first two files form one commit.
+GROUP_PROMPT = "Group these staged changes into commits"
+GROUPS = "1 2\n3"
+PROMPTS = []
 # Characters a shell would treat as syntax. A double quote is left out:
 # Windows does not allow it in file names.
 NAMES = ["two  spaces.txt", "x$(touch PWNED).txt", "semi;colon & amp.txt", "it's.txt", "файл.txt"]
@@ -27,8 +31,11 @@ WINDOWS = os.name == "nt"
 
 class MockApi(BaseHTTPRequestHandler):
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length", 0)))
-        body = json.dumps({"choices": [{"message": {"role": "assistant", "content": MESSAGE}}]}).encode()
+        request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        prompt = "".join(m.get("content", "") for m in request.get("messages", []))
+        PROMPTS.append(prompt)
+        content = GROUPS if GROUP_PROMPT in prompt else MESSAGE
+        body = json.dumps({"choices": [{"message": {"role": "assistant", "content": content}}]}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -180,6 +187,21 @@ def main():
         check(git("diff", "--name-only", cwd=repo) == NAMES[3] and git("diff", "--cached", "--name-only", cwd=repo) == "",
               "--by-file leaves unstaged edits in the working tree")
         git("commit", "-qam", "unstaged edit", cwd=repo)
+
+        # --by-feature: the model groups the files, one commit per group.
+        count = int(git("rev-list", "--count", "HEAD", cwd=repo))
+        for name in ["feat_a.txt", "feat_b.txt", "other.txt"]:
+            (repo / name).write_text(name + "\n", encoding="utf-8")
+        del PROMPTS[:]
+        aicommit("--add", "--by-feature", cwd=repo)
+        grouping = [p for p in PROMPTS if GROUP_PROMPT in p]
+        check(len(grouping) == 1 and "[1] feat_a.txt" in grouping[0] and "[3] other.txt" in grouping[0],
+              "--by-feature sends the numbered files once")
+        files = [git("diff-tree", "-r", "--no-commit-id", "--name-only", f"HEAD~{k}", cwd=repo).splitlines()
+                 for k in (1, 0)]
+        check(int(git("rev-list", "--count", "HEAD", cwd=repo)) == count + 2
+              and files == [["feat_a.txt", "feat_b.txt"], ["other.txt"]],
+              "--by-feature makes one commit per group")
 
         # stdout holds only the message: scripts and the prepare-commit-msg hook read it.
         (repo / "local.txt").write_text("local, hook\n", encoding="utf-8")

@@ -281,6 +281,13 @@ pub struct Cli {
     )]
     pub by_file: bool,
 
+    /// Commit each feature separately: the model groups the changed files
+    #[arg(
+        long = "by-feature",
+        conflicts_with_all = ["by_file", "generate", "dry_run", "clipboard", "amend", "last", "watch", "github_action", "msg", "input_diff", "stdin", "version_file", "version_iterate", "version_cargo", "version_npm", "version_github"]
+    )]
+    pub by_feature: bool,
+
     /// Analyze commits from GitHub event and suggest improved messages
     #[arg(long = "analyze-commits")]
     pub analyze_commits: bool,

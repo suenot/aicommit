@@ -25,7 +25,7 @@ A CLI tool that generates concise and descriptive git commit messages using LLMs
 - ✅ Push to all remotes at once with `--push-all` (github, gitlab, etc.)
 - ✅ Interactive mode with `--generate`: pick one of several messages, edit it in `$EDITOR` or regenerate it with extra context ([details](#interactive-mode))
 - ✅ Preview a message with `--dry-run`
-- ✅ One commit per file with `--by-file` ([details](#one-commit-per-file))
+- ✅ One commit per file with `--by-file`, or per feature with `--by-feature` ([details](#one-commit-per-file-or-per-feature))
 - ✅ Watch mode with `--watch`
 - ✅ Verbose mode with `--verbose`
 - ✅ Version control helpers:
@@ -270,14 +270,17 @@ aicommit --last             # print the last generated message, e.g. after a hoo
 
 `--amend` never pushes; if the commit is already on a remote, aicommit reminds you that pushing needs `--force-with-lease`. Details: [Interactive and Dry-run Modes](https://suenot.github.io/aicommit/wiki/command-reference/interactive_dry-run-mode/).
 
-### One commit per file
+### One commit per file or per feature
 
 ```bash
 aicommit --by-file          # each staged file gets its own commit and message
 aicommit --add --by-file    # stage everything first
+aicommit --by-feature       # the model groups the files by change, one commit per group
 ```
 
-A rename is one commit with both paths. Only staged content is committed: unstaged edits stay in the working tree. Files matched by `.aicommitignore` get a plain message such as "Update path" instead of one from the model. With `--pull` and `--push`, aicommit pulls and pushes once, after the last commit. If a message cannot be generated, the commits made so far stay and the remaining files stay staged.
+With `--by-feature`, aicommit first sends the model the list of files with the start of each diff and asks which files belong to the same change, then writes a message for each group. A file the model leaves out goes into one more commit at the end.
+
+A rename is one commit with both paths. Only staged content is committed: unstaged edits stay in the working tree. Files matched by `.aicommitignore` get a plain message such as "Update path" instead of one from the model; with `--by-feature` they are not shown to the model and go together into the last commit. With `--pull` and `--push`, aicommit pulls and pushes once, after the last commit. If a message cannot be generated, the commits made so far stay and the remaining files stay staged.
 
 ## Commit Message Options
 

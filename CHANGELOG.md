@@ -7,6 +7,7 @@ All notable changes to aicommit are documented here. The format follows [Keep a 
 ### Added
 
 - `--by-file` makes one commit per staged file, each with its own message. A rename is one commit with both paths; only staged content is committed, so unstaged edits stay in the working tree; the repository's hooks run for every commit. It works with `--add`, `--pull` and `--push`.
+- `--by-feature` asks the model which staged files belong to the same change and makes one commit per group, each with its own message. Files matched by `.aicommitignore` are not shown to the model; they go together into the last commit with a plain message.
 
 ### Fixed
 
