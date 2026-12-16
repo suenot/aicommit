@@ -255,6 +255,25 @@ pub struct Cli {
     )]
     pub generate: Option<u8>,
 
+    /// Copy the message to the clipboard instead of committing
+    #[arg(
+        short = 'c',
+        long = "clipboard",
+        conflicts_with_all = ["version_iterate", "version_cargo", "version_npm", "version_github", "push", "push_all", "pull", "watch", "github_action"]
+    )]
+    pub clipboard: bool,
+
+    /// Write a new message for the last commit (git commit --amend)
+    #[arg(
+        long = "amend",
+        conflicts_with_all = ["version_iterate", "version_cargo", "version_npm", "version_github", "push", "push_all", "pull", "watch", "github_action"]
+    )]
+    pub amend: bool,
+
+    /// Print the last message aicommit generated in this repository
+    #[arg(long = "last", conflicts_with_all = ["generate", "dry_run", "amend", "add", "watch", "github_action"])]
+    pub last: bool,
+
     /// Analyze commits from GitHub event and suggest improved messages
     #[arg(long = "analyze-commits")]
     pub analyze_commits: bool,

@@ -38,3 +38,36 @@ aicommit --dry-run
 ```
 
 Prints the message to stdout and exits. Retry notes, warnings and errors go to stderr, so `msg=$(aicommit --dry-run)` captures only the message. `--verbose` is the exception: its debug output goes to stdout. It uses the staged changes, or the unstaged ones when nothing is staged.
+
+## --clipboard: copy instead of committing
+
+```bash
+aicommit --clipboard        # or -c
+aicommit -g 3 -c            # pick one of three, then copy it
+```
+
+Copies the message and commits nothing, for example to paste it into an IDE's commit box. Like `--dry-run`, it uses the staged changes, or the unstaged ones when nothing is staged (untracked files are not part of a diff; stage them with `--add`). With `--dry-run` the message is printed and copied.
+
+The copy is made by the system tool: `pbcopy` on macOS, PowerShell's `Set-Clipboard` on Windows, and `wl-copy`, `xclip` or `xsel` on Linux (`wl-copy` first under Wayland). On Linux install one of them if aicommit says none was found. `--clipboard` cannot be used with `--push`, `--push-all`, `--pull`, the version flags, `--watch` or `--github-action`.
+
+## --amend: a new message for the last commit
+
+```bash
+aicommit --amend            # rewrite the last commit's message
+git add fix.rs && aicommit --amend -g   # add a file to the last commit and pick a message
+```
+
+aicommit describes what the amended commit will hold: the last commit plus anything staged now (the index against the last commit's parent), then runs `git commit --amend`. It works on the first commit of a repository too.
+
+If the last commit is already on a remote, aicommit says so: after amending, pushing needs `--force-with-lease`. aicommit never force-pushes, so `--amend` cannot be used with `--push`, `--push-all` or `--pull`, nor with the version flags, `--watch` or `--github-action`. With `--dry-run` or `--clipboard` it only shows or copies the new message.
+
+## --last: the last generated message
+
+```bash
+aicommit --last             # print it
+aicommit --last -c          # copy it
+```
+
+Every generated message is saved in the repository's git directory (`.git/AICOMMIT_LAST_MSG`). When a commit fails, for example because a pre-commit hook rejects it, aicommit prints the message and how to retry; after fixing the problem, `aicommit --last | git commit -F -` commits it without a new request. After a failed `--amend`, check that `HEAD` is still the commit to amend and run `aicommit --last | git commit --amend -F -`.
+
+The file holds the latest message generated in the repository, so a later run (an IDE preview, another terminal) replaces it; the failure output keeps your message either way. An `--amend` is refused when the last commit or the staged changes change while the message is being written, and in a shallow clone whose last commit has a parent that was not fetched.

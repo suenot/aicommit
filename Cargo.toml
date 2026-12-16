@@ -1,6 +1,6 @@
 [package]
 name = "aicommit"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 authors = ["Eugen Soloviov <suenot@gmail.com>"]
 description = "A CLI tool that generates concise and descriptive git commit messages using LLMs"
@@ -29,6 +29,7 @@ anyhow = "1.0"
 lazy_static = "1.4.0"
 chrono = { version = "0.4", features = ["serde"] }
 glob = "0.3"
+base64 = "0.21"
 
 [dev-dependencies]
 tempfile = "3.0"
