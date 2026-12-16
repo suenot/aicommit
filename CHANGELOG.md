@@ -4,6 +4,8 @@ All notable changes to aicommit are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-17
+
 ### Added
 
 - Interactive mode: `--generate [N]` (`-g`) shows 1 to 5 messages, then lets you commit one, edit it in `$EDITOR`, regenerate (the model is told which messages to avoid), or add context and regenerate. It needs a terminal; `--dry-run` stays the way to print a message in scripts.
@@ -17,7 +19,7 @@ All notable changes to aicommit are documented here. The format follows [Keep a 
 - The Simple Free fallback notes (model list unavailable) go to stderr too, so `msg=$(aicommit --dry-run)` gets only the message.
 - Simple Free keeps its model statistics across retries and across the candidates of one run; before, each attempt started from the saved state and the last save won.
 - `--help` describes `--dry-run` as what it is: it prints a message and commits nothing.
-- aicommit passes the message to `git commit` as one argument instead of through `sh -c`, so commits no longer depend on a POSIX shell, which matters on Windows.
+- The commit runs `git commit` directly with the message as one argument, instead of building a `sh -c` command line with quoting.
 
 ### Fixed
 
@@ -180,7 +182,9 @@ Covers the first releases up to 0.1.104.
 - Version management: `--version-file`, `--version-iterate`, `--version-cargo`, `--version-npm` and `--version-github`.
 - Prebuilt binaries for Linux, macOS and Windows, the npm package and a Homebrew formula.
 
-[Unreleased]: https://github.com/suenot/aicommit/compare/v0.1.144...HEAD
+[Unreleased]: https://github.com/suenot/aicommit/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/suenot/aicommit/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/suenot/aicommit/compare/v0.1.144...v0.2.0
 [0.1.144]: https://github.com/suenot/aicommit/compare/v0.1.143...v0.1.144
 [0.1.143]: https://github.com/suenot/aicommit/compare/v0.1.139...v0.1.143
 [0.1.139]: https://github.com/suenot/aicommit/compare/v0.1.138...v0.1.139
